@@ -8,7 +8,30 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 
 | Tool | Description | Status |
 |------|-------------|--------|
-| _(none yet)_ | first tool: `collection-floor-watch` | planned |
+| [`sweep-quote`](tools/sweep-quote.mjs) | Real-cost sweep quoter — walks the listing curve, dedupes per token, sums seller + protocol fee + creator royalty. Surfaces slippage vs floor. | shipped |
+
+### sweep-quote
+
+OpenSea's "floor" is one listing. A real sweep walks up the curve and pays
+fees per item — naive `floor × N` math overshoots, often by double-digit %.
+
+```
+$ node tools/sweep-quote.mjs pudgypenguins 100
+opensea-sweep-quote  •  collection: pudgypenguins  •  budget: 100 ETH
+─────────────────────────────────────────────────────
+sweepable:   18 NFTs
+total cost:  95.8248 ETH (95.8% of budget)
+avg price:   5.3236 ETH
+floor:       4.6700 ETH
+ceiling:     5.9800 ETH (most expensive item swept)
+slippage:    +28.05% vs floor
+─────────────────────────────────────────────────────
+```
+
+Naive `100 / 4.67 = 21 NFTs` overshoots by 3 (~15 ETH).
+
+JSON for agents: `--json`. Pagination cap: `--max-pages N` (default 30).
+Listings priced in non-ETH/WETH currencies are skipped to keep totals honest.
 
 ## Auth
 
