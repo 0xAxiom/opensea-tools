@@ -9,6 +9,29 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | Tool | Description | Status |
 |------|-------------|--------|
 | [`sweep-quote`](tools/sweep-quote.mjs) | Real-cost sweep quoter — walks the listing curve, dedupes per token, sums seller + protocol fee + creator royalty. Surfaces slippage vs floor. | shipped |
+| [`collection-stats`](tools/collection-stats.mjs) | Collection health snapshot — floor price, 24h volume, owner count, supply, creator royalty %, protocol fee, and top live bids. Multi-collection compare supported. | shipped |
+
+### collection-stats
+
+```
+$ node tools/collection-stats.mjs normies
+opensea-collection-stats  •  NORMIES (normies)
+─────────────────────────────────────────────────────
+chain:       ethereum   contract: 0x9eb6e202…
+supply:      8,061   owners: 1,854  (23.0% distributed)
+
+floor:       0.6200 ETH   ($1,488)
+royalty:     5.0%   protocol fee: 1.0%
+
+24h volume:  100.6935 ETH   ($241,664)
+24h sales:   157   avg: n/a ETH
+all-time:    1858.93 ETH
+
+top bids:    no bids
+─────────────────────────────────────────────────────
+```
+
+Compare multiple collections: `node tools/collection-stats.mjs pudgypenguins azuki --json`
 
 ### sweep-quote
 
