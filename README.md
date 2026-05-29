@@ -10,6 +10,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 |------|-------------|--------|
 | [`sweep-quote`](tools/sweep-quote.mjs) | Real-cost sweep quoter — walks the listing curve, dedupes per token, sums seller + protocol fee + creator royalty. Surfaces slippage vs floor. | shipped |
 | [`collection-stats`](tools/collection-stats.mjs) | Collection health snapshot — floor price, 24h volume, owner count, supply, creator royalty %, protocol fee, and top live bids. Multi-collection compare supported. | shipped |
+| [`trait-floor`](tools/trait-floor.mjs) | Trait-specific floor price — filters live listings by trait combination, shows premium (or discount) vs collection floor and the cheapest N matching tokens. | shipped |
 
 ### collection-stats
 
@@ -55,6 +56,33 @@ Naive `100 / 4.67 = 21 NFTs` overshoots by 3 (~15 ETH).
 
 JSON for agents: `--json`. Pagination cap: `--max-pages N` (default 30).
 Listings priced in non-ETH/WETH currencies are skipped to keep totals honest.
+
+### trait-floor
+
+OpenSea's collection floor hides trait premiums. A common trait might list at 2× floor;
+a rare trait combo might be 10×. `trait-floor` filters live listings by one or more traits
+and surfaces the true trait floor with a premium callout.
+
+```
+$ node tools/trait-floor.mjs pudgypenguins "Background:Blue"
+opensea-trait-floor  •  pudgypenguins  •  Background:Blue
+─────────────────────────────────────────────────────
+trait floor:        4.3500 ETH  (+0.5% vs collection floor)
+collection floor:   4.3300 ETH
+listings found:     5
+
+cheapest listings:
+  4.3500 ETH  #5900
+  5.0500 ETH  #5900
+  5.7490 ETH  #2855
+  6.4400 ETH  #6360
+  6.6600 ETH  #6360
+─────────────────────────────────────────────────────
+```
+
+Multi-trait filter: `node tools/trait-floor.mjs pudgypenguins "Background:Blue" "Body:Normal" --json`
+
+Flags: `--json`, `--limit N` (default 5 listings).
 
 ## Auth
 
