@@ -11,6 +11,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`sweep-quote`](tools/sweep-quote.mjs) | Real-cost sweep quoter — walks the listing curve, dedupes per token, sums seller + protocol fee + creator royalty. Surfaces slippage vs floor. | shipped |
 | [`collection-stats`](tools/collection-stats.mjs) | Collection health snapshot — floor price, 24h volume, owner count, supply, creator royalty %, protocol fee, and top live bids. Multi-collection compare supported. | shipped |
 | [`trait-floor`](tools/trait-floor.mjs) | Trait-specific floor price — filters live listings by trait combination, shows premium (or discount) vs collection floor and the cheapest N matching tokens. | shipped |
+| [`wallet-holdings`](tools/wallet-holdings.mjs) | NFT portfolio snapshot — all NFTs for a wallet, grouped by collection, priced at floor, with estimated total value. Multi-chain, JSON output for agents. | shipped |
 
 ### collection-stats
 
@@ -83,6 +84,32 @@ cheapest listings:
 Multi-trait filter: `node tools/trait-floor.mjs pudgypenguins "Background:Blue" "Body:Normal" --json`
 
 Flags: `--json`, `--limit N` (default 5 listings).
+
+### wallet-holdings
+
+"What are my NFTs worth?" — fetches all tokens held by a wallet, groups by collection,
+prices each at the current OpenSea floor, and totals the portfolio.
+
+```
+$ node tools/wallet-holdings.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --limit 5
+wallet-holdings  •  0xd8dA…6045  •  ethereum
+────────────────────────────────────────────────────────────
+total NFTs:    2213  across 592 collections
+est. value:    31.3748 ETH  ($75.3K)  +1928 NFTs w/o floor
+────────────────────────────────────────────────────────────
+collection                      ct       floor    est. value
+────────────────────────────  ────  ──────────  ────────────
+tickr-owner                      1    9.99 ETH      9.99 ETH
+boredapeyachtclub                1    8.39 ETH      8.39 ETH
+theelitecryptowhale              1       5 ETH         5 ETH
+milady                           2  1.3234 ETH    2.6468 ETH
+boredbobs                        1       1 ETH         1 ETH
+  … 587 more collections (use --limit to expand)
+────────────────────────────────────────────────────────────
+```
+
+Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N`, `--json`.
+Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor.
 
 ## Auth
 

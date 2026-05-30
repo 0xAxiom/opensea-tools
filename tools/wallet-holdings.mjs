@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// wallet-holdings.mjs — NFT portfolio snapshot for a wallet address.
+//
+// Fetches all NFTs held by a wallet, groups by collection, prices each
+// collection at its current floor, and totals estimated portfolio value.
+// Useful for agents doing portfolio appraisals or position sizing.
+//
+// usage:
+//   node wallet-holdings.mjs <address>
+//   node wallet-holdings.mjs <address> --chain base
+//   node wallet-holdings.mjs <address> --json
+//   node wallet-holdings.mjs <address> --limit 5   # show top N collections only
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const BASE = "https://api.opensea.io/api/v2";
+const ETH_USD = 2_400; // rough fallback; used only for display totals
+
+function loadKey() {
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  const content = readFileSync(envPath, "utf8");
+  const match = content.match(/^OPENSEA_API_KEY=(.+)$/m);
+  if (!match) throw new Error("OPENSEA_API_KEY not found in ~/.axiom/wallet.env");
+  return match[1].replace(/^["']|["']$/g, "").trim();
+}
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    `usage: wallet-holdings <address> [--chain ethereum|base|polygon] [--limit N] [--json]\n` +
+    `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\n` +
+    `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n`,
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  let address = null;
+  let chain = "ethereum";
+  let json = false;
+  let limit = null;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") json = true;
+    else if (a === "-h" || a === "--help") usage();
+    else if (a === "--chain" && argv[i + 1]) chain = argv[++i];
+    else if (a === "--limit" && argv[i + 1]) limit = parseInt(argv[++i], 10);
+    else if (!address && a.startsWith("0x")) address = a;
+    else if (!address) address = a;
+  }
+  if (!address) usage("address required");
+  return { address, chain, json, limit };
+}
+
+async function osGet(path, apiKey) {
+  const url = `${BASE}${path}`;
+  const res = await fetch(url, {
+    headers: { "x-api-key": apiKey, accept: "application/json" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`OpenSea ${res.status} on ${path}: ${body.slice(0, 120)}`);
+  }
+  return res.json();
+}
+
+// Paginate all NFTs for a wallet (up to maxPages pages of 200)
+async function fetchAllNfts(address, chain, apiKey, maxPages = 20) {
+  const nfts = [];
+  let cursor = null;
+  for (let page = 0; page < maxPages; page++) {
+    const qs = `limit=200${cursor ? `&next=${encodeURIComponent(cursor)}` : ""}`;
+    const data = await osGet(`/chain/${chain}/account/${address}/nfts?${qs}`, apiKey);
+    if (data.nfts) nfts.push(...data.nfts);
+    if (!data.next) break;
+    cursor = data.next;
+  }
+  return nfts;
+}
+
+// Fetch floor price for a collection slug; returns { floor, symbol }
+async function fetchFloor(slug, apiKey) {
+  try {
+    const data = await osGet(`/collections/${slug}/stats`, apiKey);
+    return {
+      floor: data.total?.floor_price ?? null,
+      symbol: data.total?.floor_price_symbol ?? "ETH",
+    };
+  } catch {
+    return { floor: null, symbol: "ETH" };
+  }
+}
+
+function fmt(n, decimals = 4) {
+  if (n == null) return "\u2014";
+  return n.toFixed(decimals).replace(/\.?0+$/, "") || "0";
+}
+
+function fmtUsd(eth) {
+  if (eth == null) return "";
+  const usd = eth * ETH_USD;
+  return usd >= 1000
+    ? `$${(usd / 1000).toFixed(1)}K`
+    : `$${usd.toFixed(0)}`;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const apiKey = loadKey();
+
+  // 1. Fetch all NFTs
+  const nfts = await fetchAllNfts(args.address, args.chain, apiKey);
+  if (nfts.length === 0) {
+    if (args.json) {
+      process.stdout.write(JSON.stringify({
+        address: args.address, chain: args.chain,
+        total_nfts: 0, collections: [], estimated_total_eth: null,
+      }) + "\n");
+    } else {
+      process.stdout.write(`wallet-holdings  \u2022  ${args.address}\nNo NFTs found on ${args.chain}.\n`);
+    }
+    return;
+  }
+
+  // 2. Group by collection
+  const bySlug = new Map();
+  for (const nft of nfts) {
+    const slug = nft.collection || "unknown";
+    if (!bySlug.has(slug)) bySlug.set(slug, []);
+    bySlug.get(slug).push(nft);
+  }
+
+  // 3. Fetch floor for all collections in parallel (batch 10 to respect rate limit)
+  const slugs = [...bySlug.keys()];
+  const floors = new Map();
+  const BATCH = 10;
+  for (let i = 0; i < slugs.length; i += BATCH) {
+    const batch = slugs.slice(i, i + BATCH);
+    const results = await Promise.all(batch.map((s) => fetchFloor(s, apiKey)));
+    for (let j = 0; j < batch.length; j++) floors.set(batch[j], results[j]);
+  }
+
+  // 4. Build collection rows, sorted by estimated value desc
+  const rows = [];
+  let totalEth = 0;
+  let totalFloorless = 0;
+
+  for (const [slug, items] of bySlug) {
+    const { floor, symbol } = floors.get(slug) || { floor: null, symbol: "ETH" };
+    const count = items.length;
+    const valueEth = floor != null && symbol === "ETH" ? floor * count : null;
+    if (valueEth != null) totalEth += valueEth;
+    else totalFloorless += count;
+
+    rows.push({
+      collection: slug,
+      count,
+      floor_eth: symbol === "ETH" ? floor : null,
+      floor_raw: floor,
+      floor_symbol: symbol,
+      estimated_value_eth: valueEth,
+      tokens: items.map((n) => ({ id: n.identifier, name: n.name, url: n.opensea_url })),
+    });
+  }
+
+  rows.sort((a, b) => {
+    const av = a.estimated_value_eth ?? -1;
+    const bv = b.estimated_value_eth ?? -1;
+    return bv - av;
+  });
+
+  const displayRows = args.limit ? rows.slice(0, args.limit) : rows;
+
+  // 5. Output
+  if (args.json) {
+    process.stdout.write(
+      JSON.stringify({
+        address: args.address,
+        chain: args.chain,
+        total_nfts: nfts.length,
+        total_collections: rows.length,
+        estimated_total_eth: Math.round(totalEth * 10000) / 10000,
+        estimated_total_usd: Math.round(totalEth * ETH_USD),
+        nfts_without_floor: totalFloorless,
+        collections: displayRows,
+      }, null, 2) + "\n",
+    );
+    return;
+  }
+
+  const SHORT = args.address.slice(0, 6) + "\u2026" + args.address.slice(-4);
+  const header = `wallet-holdings  \u2022  ${SHORT}  \u2022  ${args.chain}`;
+  const bar = "\u2500".repeat(60);
+  process.stdout.write(`${header}\n${bar}\n`);
+  process.stdout.write(`total NFTs:    ${nfts.length}  across ${rows.length} collection${rows.length === 1 ? "" : "s"}\n`);
+  process.stdout.write(`est. value:    ${fmt(totalEth)} ETH  (${fmtUsd(totalEth)})`);
+  if (totalFloorless > 0) process.stdout.write(`  +${totalFloorless} NFTs w/o floor`);
+  process.stdout.write("\n" + bar + "\n");
+
+  const colW = 28;
+  process.stdout.write(
+    `${"collection".padEnd(colW)}  ${"ct".padStart(4)}  ${"floor".padStart(10)}  ${"est. value".padStart(12)}\n` +
+    `${"─".repeat(colW)}  ${"─".repeat(4)}  ${"─".repeat(10)}  ${"─".repeat(12)}\n`,
+  );
+
+  for (const r of displayRows) {
+    const name = r.collection.length > colW
+      ? r.collection.slice(0, colW - 1) + "\u2026"
+      : r.collection.padEnd(colW);
+    const count = String(r.count).padStart(4);
+    const floor =
+      r.floor_eth != null
+        ? `${fmt(r.floor_eth, 4)} ETH`.padStart(10)
+        : r.floor_raw != null
+        ? `${fmt(r.floor_raw, 4)} ${r.floor_symbol}`.padStart(10)
+        : "\u2014".padStart(10);
+    const val =
+      r.estimated_value_eth != null
+        ? `${fmt(r.estimated_value_eth, 4)} ETH`.padStart(12)
+        : "\u2014".padStart(12);
+    process.stdout.write(`${name}  ${count}  ${floor}  ${val}\n`);
+  }
+
+  if (args.limit && rows.length > args.limit) {
+    process.stdout.write(`  \u2026 ${rows.length - args.limit} more collections (use --limit to expand)\n`);
+  }
+
+  process.stdout.write(bar + "\n");
+}
+
+main().catch((err) => {
+  process.stderr.write(`error: ${err.message}\n`);
+  process.exit(1);
+});
