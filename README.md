@@ -12,6 +12,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`collection-stats`](tools/collection-stats.mjs) | Collection health snapshot — floor price, 24h volume, owner count, supply, creator royalty %, protocol fee, and top live bids. Multi-collection compare supported. | shipped |
 | [`trait-floor`](tools/trait-floor.mjs) | Trait-specific floor price — filters live listings by trait combination, shows premium (or discount) vs collection floor and the cheapest N matching tokens. | shipped |
 | [`wallet-holdings`](tools/wallet-holdings.mjs) | NFT portfolio snapshot — all NFTs for a wallet, grouped by collection, priced at floor, with estimated total value. Multi-chain, JSON output for agents. | shipped |
+| [`rarity-rank`](tools/rarity-rank.mjs) | Rarity rank + trait breakdown for any token — OpenSea rarity rank, top-% callout, and per-trait collection frequency (rarest first). Answers "is this token worth its ask?" | shipped |
 
 ### collection-stats
 
@@ -110,6 +111,42 @@ boredbobs                        1       1 ETH         1 ETH
 
 Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N`, `--json`.
 Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor.
+
+### rarity-rank
+
+OpenSea's floor price is for the *cheapest* token. A top-1% rare token can list at 5–10× floor — but
+without rarity context you can't tell fair from overpriced. `rarity-rank` fetches the token's
+rarity rank from OpenSea's engine and shows each trait's collection frequency, sorted rarest-first.
+
+```
+$ node tools/rarity-rank.mjs normies 1234
+opensea-rarity-rank  •  NORMIES #1234  •  ethereum
+─────────────────────────────────────────────────────
+rarity rank:   #820 / 8,055  (top 10.2%)
+rarity score:  n/a (1.0)
+current ask:   not listed
+traits:        12
+─────────────────────────────────────────────────────
+  trait           value           freq      count
+  ──────────────  ────────────  ────────  ───────
+  Facial Feature  Full Beard       5.90%      475
+  Hair Style      Stringy Hair     6.32%      509
+  Accessory       Top Hat          7.80%      628
+  Eyes            Nerd Glasses     8.68%      699
+  Expression      Slight Smile    14.26%     1149
+  Age             Middle-Aged     33.97%     2736
+  ...
+─────────────────────────────────────────────────────
+```
+
+Numerical traits (Level, Pixel Count, etc.) show `n/a` for frequency — they're continuous values,
+not discrete enumerations.
+
+JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`).
+
+```
+$ node tools/rarity-rank.mjs pudgypenguins 8348 --json
+```
 
 ## Auth
 
