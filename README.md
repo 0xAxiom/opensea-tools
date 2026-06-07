@@ -13,6 +13,37 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`trait-floor`](tools/trait-floor.mjs) | Trait-specific floor price — filters live listings by trait combination, shows premium (or discount) vs collection floor and the cheapest N matching tokens. | shipped |
 | [`wallet-holdings`](tools/wallet-holdings.mjs) | NFT portfolio snapshot — all NFTs for a wallet, grouped by collection, priced at floor, with estimated total value. Multi-chain, JSON output for agents. | shipped |
 | [`rarity-rank`](tools/rarity-rank.mjs) | Rarity rank + trait breakdown for any token — OpenSea rarity rank, top-% callout, and per-trait collection frequency (rarest first). Answers "is this token worth its ask?" | shipped |
+| [`holder-overlap`](tools/holder-overlap.mjs) | Cross-collection holder overlap — fetches full holder sets via Blockscout, computes overlap count, overlap %, and Jaccard index. Surfaces top cross-holders by combined holdings. | shipped |
+
+### holder-overlap
+
+"Do normies holders also hold pudgy penguins?" A naive floor-price comparison can't answer that —
+`holder-overlap` fetches the full holder sets from Blockscout and does the set math.
+
+```
+$ node tools/holder-overlap.mjs normies pudgypenguins
+holder-overlap  •  resolving collections…
+holder-overlap  •  fetching holders (max 10 pages each)…
+
+holder-overlap  •  NORMIES ↔ Pudgy Penguins
+──────────────────────────────────────────────────────────
+NORMIES                     1,854 holders scanned
+Pudgy Penguins              5,561 holders scanned
+──────────────────────────────────────────────────────────
+overlap wallets:   203 of 1,854 smaller set
+overlap %:         10.95%   ██░░░░░░░░░░░░░░░░░░
+jaccard index:     0.0367  (1.0 = identical community)
+──────────────────────────────────────────────────────────
+top cross-holders:
+  address                                         NORMIES   PudgyPe
+  0xd8da6bf26964af9d7eed9e03e53415d37aa96045         1         3
+  ...
+──────────────────────────────────────────────────────────
+```
+
+Flags: `--max-pages N` (default 10; increase for large collections), `--json`.
+
+Cross-chain: Blockscout endpoints are selected per collection's native chain (ethereum, base, polygon).
 
 ### collection-stats
 
