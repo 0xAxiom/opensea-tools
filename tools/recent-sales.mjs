@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+// recent-sales.mjs — recent sale events for any OpenSea collection.
+//
+// Shows live trade flow: who bought what, at what price, and when.
+// Complements collection-stats (static snapshot) with real transaction data.
+//
+// usage:
+//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--json]
+//   node recent-sales.mjs normies
+//   node recent-sales.mjs pudgypenguins --limit 50 --json
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { execSync } from "node:child_process";
+
+const OS_BASE = "https://api.opensea.io/api/v2";
+
+function loadKey() {
+  // Try macOS keychain first (same pattern as other tools in this lane)
+  try {
+    return execSync(
+      "security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w",
+      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    ).trim();
+  } catch {}
+  // Fall back to direct env var or wallet.env file
+  if (process.env.OPENSEA_API_KEY) return process.env.OPENSEA_API_KEY;
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  const raw = readFileSync(envPath, "utf8");
+  const match = raw.match(/^OPENSEA_API_KEY=(.+)$/m);
+  if (!match) throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
+  return match[1].replace(/^["']|["']$/g, "").trim();
+}
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    `usage: recent-sales <slug> [--limit N] [--pages N] [--json]\n` +
+      `       recent-sales normies\n` +
+      `       recent-sales pudgypenguins --limit 50\n`,
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  let slug = null;
+  let limit = 20;
+  let maxPages = 5;
+  let json = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") json = true;
+    else if (a === "--limit") {
+      const n = parseInt(argv[++i], 10);
+      if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
+      limit = n;
+    } else if (a === "--pages") {
+      const n = parseInt(argv[++i], 10);
+      if (isNaN(n) || n < 1) usage("--pages must be a positive integer");
+      maxPages = n;
+    } else if (a === "-h" || a === "--help") usage();
+    else if (!slug) slug = a;
+    else usage(`unexpected argument: ${a}`);
+  }
+
+  if (!slug) usage("collection slug required");
+  return { slug, limit, maxPages, json };
+}
+
+async function osGet(path, apiKey) {
+  const url = `${OS_BASE}${path}`;
+  const res = await fetch(url, {
+    headers: { "x-api-key": apiKey, accept: "application/json" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`OpenSea ${res.status} on ${path}: ${body.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
+function weiToEth(weiStr, decimals = 18) {
+  const raw = BigInt(weiStr);
+  const divisor = BigInt(10 ** decimals);
+  const whole = raw / divisor;
+  const frac = raw % divisor;
+  const fracStr = frac.toString().padStart(decimals, "0").slice(0, 4);
+  return parseFloat(`${whole}.${fracStr}`);
+}
+
+function timeAgo(ts) {
+  const secs = Math.floor(Date.now() / 1000) - ts;
+  if (secs < 60) return `${secs}s ago`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+  return `${Math.floor(secs / 86400)}d ago`;
+}
+
+function shortAddr(addr) {
+  if (!addr) return "—";
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
+function fmt(n, dec = 4) {
+  return n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+
+async function fetchSales(slug, limit, maxPages, apiKey) {
+  const sales = [];
+  let cursor = null;
+  let pages = 0;
+
+  const perPage = Math.min(limit, 50); // OS API max per page is 50
+
+  while (sales.length < limit && pages < maxPages) {
+    const qs = new URLSearchParams({ event_type: "sale", limit: String(perPage) });
+    if (cursor) qs.set("next", cursor);
+    const data = await osGet(
+      `/events/collection/${encodeURIComponent(slug)}?${qs}`,
+      apiKey,
+    );
+
+    const events = data.asset_events || [];
+    for (const ev of events) {
+      if (sales.length >= limit) break;
+      const pay = ev.payment || {};
+      const decimals = parseInt(pay.decimals ?? "18", 10);
+      const ethPrice =
+        pay.symbol === "ETH" || pay.symbol === "WETH"
+          ? weiToEth(pay.quantity || "0", decimals)
+          : null;
+
+      sales.push({
+        tokenId: ev.nft?.identifier ?? "?",
+        tokenName: ev.nft?.name ?? `#${ev.nft?.identifier}`,
+        url: ev.nft?.opensea_url ?? null,
+        tx: ev.transaction ?? null,
+        timestamp: ev.event_timestamp,
+        seller: ev.seller ?? null,
+        buyer: ev.buyer ?? null,
+        quantity: ev.quantity ?? 1,
+        price: ethPrice,
+        priceRaw: pay.quantity ?? "0",
+        currency: pay.symbol ?? "?",
+        chain: ev.chain ?? "ethereum",
+      });
+    }
+
+    cursor = data.next ?? null;
+    pages++;
+    if (!cursor) break;
+  }
+
+  return sales;
+}
+
+async function resolveCollectionName(slug, apiKey) {
+  try {
+    const data = await osGet(`/collections/${encodeURIComponent(slug)}`, apiKey);
+    return data.name || slug;
+  } catch {
+    return slug;
+  }
+}
+
+async function run() {
+  const { slug, limit, maxPages, json } = parseArgs(process.argv.slice(2));
+
+  const apiKey = loadKey();
+
+  if (!json) {
+    process.stdout.write(`recent-sales  •  ${slug}  •  fetching…\n`);
+  }
+
+  const [name, sales] = await Promise.all([
+    resolveCollectionName(slug, apiKey),
+    fetchSales(slug, limit, maxPages, apiKey),
+  ]);
+
+  if (sales.length === 0) {
+    if (json) {
+      process.stdout.write(JSON.stringify({ collection: slug, name, sales: [] }, null, 2) + "\n");
+    } else {
+      process.stdout.write(`recent-sales  •  no recent sales found for ${slug}\n`);
+    }
+    return;
+  }
+
+  // Stats: ETH + WETH (same value, different routing)
+  const ethSales = sales.filter(s => s.price !== null && (s.currency === "ETH" || s.currency === "WETH"));
+  const prices = ethSales.map(s => s.price);
+  const totalVol = prices.reduce((a, b) => a + b, 0);
+  const avgPrice = prices.length ? totalVol / prices.length : 0;
+  const high = prices.length ? Math.max(...prices) : 0;
+  const low = prices.length ? Math.min(...prices) : 0;
+  const sorted = [...prices].sort((a, b) => a - b);
+  const median =
+    sorted.length === 0
+      ? 0
+      : sorted.length % 2
+        ? sorted[Math.floor(sorted.length / 2)]
+        : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+
+  if (json) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          collection: slug,
+          name,
+          salesFetched: sales.length,
+          ethStats:
+            ethSales.length > 0
+              ? { totalVol, avgPrice, medianPrice: median, high, low, count: ethSales.length }
+              : null,
+          sales: sales.map(s => ({
+            tokenId: s.tokenId,
+            tokenName: s.tokenName,
+            price: s.price,
+            currency: s.currency,
+            seller: s.seller,
+            buyer: s.buyer,
+            timestamp: s.timestamp,
+            tx: s.tx,
+            url: s.url,
+          })),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return;
+  }
+
+  const SEP = "─".repeat(74);
+  process.stdout.write(`\nrecent-sales  •  ${name} (${slug})\n`);
+  process.stdout.write(`${SEP}\n`);
+
+  if (ethSales.length > 0) {
+    process.stdout.write(
+      `${ethSales.length} ETH sales  •  ` +
+        `vol ${fmt(totalVol, 4)} ETH  •  ` +
+        `avg ${fmt(avgPrice, 4)} ETH  •  ` +
+        `median ${fmt(median, 4)} ETH  •  ` +
+        `range ${fmt(low, 4)}–${fmt(high, 4)} ETH\n`,
+    );
+    process.stdout.write(`${SEP}\n`);
+  }
+
+  const idW = 8;
+  const prW = 10;
+  const adW = 12;
+  const tmW = 8;
+  process.stdout.write(
+    `${"token".padEnd(idW)}  ${"price".padStart(prW)}  ${"seller".padEnd(adW)}  ${"buyer".padEnd(adW)}  ${"when".padStart(tmW)}\n`,
+  );
+  process.stdout.write(`${SEP}\n`);
+
+  for (const s of sales) {
+    const priceStr =
+      s.price !== null
+        ? `${fmt(s.price, 4)} ETH` // ETH and WETH both display as ETH
+        : `${s.currency}`;
+    process.stdout.write(
+      `${`#${s.tokenId}`.padEnd(idW)}  ${priceStr.padStart(prW)}  ${shortAddr(s.seller).padEnd(adW)}  ${shortAddr(s.buyer).padEnd(adW)}  ${timeAgo(s.timestamp).padStart(tmW)}\n`,
+    );
+  }
+
+  process.stdout.write(`${SEP}\n`);
+}
+
+run().catch(e => {
+  process.stderr.write(`error: ${e.message}\n`);
+  process.exit(1);
+});

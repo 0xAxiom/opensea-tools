@@ -14,6 +14,38 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`wallet-holdings`](tools/wallet-holdings.mjs) | NFT portfolio snapshot — all NFTs for a wallet, grouped by collection, priced at floor, with estimated total value. Multi-chain, JSON output for agents. | shipped |
 | [`rarity-rank`](tools/rarity-rank.mjs) | Rarity rank + trait breakdown for any token — OpenSea rarity rank, top-% callout, and per-trait collection frequency (rarest first). Answers "is this token worth its ask?" | shipped |
 | [`holder-overlap`](tools/holder-overlap.mjs) | Cross-collection holder overlap — fetches full holder sets via Blockscout, computes overlap count, overlap %, and Jaccard index. Surfaces top cross-holders by combined holdings. | shipped |
+| [`recent-sales`](tools/recent-sales.mjs) | Live trade flow — last N sales for any collection: price, seller, buyer, timestamp. Summary stats: vol, avg, median, high/low. Complements `collection-stats` with real transaction data. | shipped |
+
+### recent-sales
+
+"What has actually sold in this collection today?" — floor price is a snapshot, but trade flow is the real signal. `recent-sales` fetches the last N sale events and surfaces price, seller, buyer, and time-ago for each, plus summary stats (total volume, avg, median, high/low).
+
+```
+$ node tools/recent-sales.mjs normies --limit 10
+recent-sales  •  normies  •  fetching…
+
+recent-sales  •  NORMIES (normies)
+──────────────────────────────────────────────────────────────────────────
+10 ETH sales  •  vol 3.8540 ETH  •  avg 0.3854 ETH  •  median 0.3515 ETH  •  range 0.3380–0.6230 ETH
+──────────────────────────────────────────────────────────────────────────
+token          price  seller        buyer             when
+──────────────────────────────────────────────────────────────────────────
+#4654     0.3790 ETH  0x8596…6ac2   0x41b1…ef85    53m ago
+#1412     0.3380 ETH  0x7436…09cf   0x91c5…4443     1h ago
+#5746     0.3400 ETH  0xd0eb…aeb3   0x3145…cc48     1h ago
+#1377     0.6230 ETH  0x3256…2088   0x048e…c802     5h ago
+  … (--limit to expand)
+──────────────────────────────────────────────────────────────────────────
+```
+
+Flags: `--limit N` (default 20), `--pages N` (max API pages to fetch, default 5), `--json`.
+
+ETH and WETH sales are treated identically in stats (same economic value, different routing).
+
+JSON for agents:
+```
+$ node tools/recent-sales.mjs pudgypenguins --limit 50 --json
+```
 
 ### holder-overlap
 
