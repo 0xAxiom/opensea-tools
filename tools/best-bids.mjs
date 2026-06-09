@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// best-bids.mjs — top collection offers (bids) for any OpenSea collection.
+//
+// The sell-side complement to sweep-quote. Shows what bidders will actually
+// pay right now, bid depth across price bands, and the spread vs floor listing.
+// Answers "what can I sell into?" before deciding to list or accept.
+//
+// usage:
+//   node best-bids.mjs <slug> [--limit N] [--json]
+//   node best-bids.mjs normies
+//   node best-bids.mjs pudgypenguins --limit 50 --json
+
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { execSync } from "node:child_process";
+
+const OS_BASE = "https://api.opensea.io/api/v2";
+
+function loadKey() {
+  try {
+    return execSync(
+      "security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w",
+      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    ).trim();
+  } catch {}
+  if (process.env.OPENSEA_API_KEY) return process.env.OPENSEA_API_KEY;
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  const raw = readFileSync(envPath, "utf8");
+  const match = raw.match(/^OPENSEA_API_KEY=(.+)$/m);
+  if (!match) throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
+  return match[1].replace(/^["']|["']$/g, "").trim();
+}
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    `usage: best-bids <slug> [--limit N] [--json]\n` +
+      `       best-bids normies\n` +
+      `       best-bids pudgypenguins --limit 50\n`,
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  let slug = null;
+  let limit = 20;
+  let json = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") json = true;
+    else if (a === "--limit") {
+      const n = parseInt(argv[++i], 10);
+      if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
+      limit = n;
+    } else if (a === "-h" || a === "--help") usage();
+    else if (!slug) slug = a;
+    else usage(`unexpected argument: ${a}`);
+  }
+
+  if (!slug) usage("collection slug required");
+  return { slug, limit, json };
+}
+
+async function osGet(path, apiKey) {
+  const url = `${OS_BASE}${path}`;
+  const res = await fetch(url, {
+    headers: { "x-api-key": apiKey, accept: "application/json" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`OpenSea ${res.status} on ${path}: ${body.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
+function weiToEth(wei) {
+  return Number(BigInt(wei)) / 1e18;
+}
+
+function fmtEth(eth) {
+  return eth.toFixed(4) + " ETH";
+}
+
+function fmtAddr(addr) {
+  return addr.slice(0, 6) + "…" + addr.slice(-4);
+}
+
+function fmtExpiry(unixSec) {
+  const diffMs = Number(unixSec) * 1000 - Date.now();
+  if (diffMs < 0) return "expired";
+  const h = Math.floor(diffMs / 3600000);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function bar(frac, width = 14) {
+  const filled = Math.round(frac * width);
+  return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+function depthBuckets(prices, buckets = 5) {
+  if (prices.length === 0) return [];
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  if (min === max) return [{ lo: min, hi: max, count: prices.length }];
+  const step = (max - min) / buckets;
+  const bands = Array.from({ length: buckets }, (_, i) => ({
+    lo: min + i * step,
+    hi: min + (i + 1) * step,
+    count: 0,
+  }));
+  for (const p of prices) {
+    const idx = Math.min(Math.floor((p - min) / step), buckets - 1);
+    bands[idx].count++;
+  }
+  return bands.filter((b) => b.count > 0);
+}
+
+async function run() {
+  const { slug, limit, json } = parseArgs(process.argv.slice(2));
+  const apiKey = loadKey();
+
+  if (!json) process.stderr.write(`best-bids  •  ${slug}  •  fetching…\n`);
+
+  const [offersData, listingsData] = await Promise.all([
+    osGet(`/offers/collection/${slug}?limit=${Math.min(limit, 100)}`, apiKey),
+    osGet(`/listings/collection/${slug}/best?limit=1`, apiKey),
+  ]);
+
+  const offers = offersData.offers ?? [];
+  if (offers.length === 0) {
+    if (json) {
+      process.stdout.write(JSON.stringify({ collection: slug, bids: [], floor_eth: null }) + "\n");
+    } else {
+      process.stderr.write(`best-bids  •  no active collection offers found\n`);
+    }
+    return;
+  }
+
+  // Parse bids: filter to ERC20 (WETH) or native ETH offers, extract amount
+  const bids = offers
+    .map((o) => {
+      const params = o.protocol_data?.parameters;
+      if (!params) return null;
+      const offerItem = params.offer?.[0];
+      if (!offerItem) return null;
+      // itemType 1 = ERC20 (WETH), itemType 0 = native ETH
+      if (offerItem.itemType !== 1 && offerItem.itemType !== 0) return null;
+      const eth = weiToEth(offerItem.startAmount);
+      if (eth <= 0) return null;
+      return {
+        offerer: params.offerer,
+        eth,
+        expiry: params.endTime,
+        order_hash: o.order_hash,
+        chain: o.chain ?? "ethereum",
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.eth - a.eth);
+
+  // Floor listing price
+  let floorEth = null;
+  const bestListing = listingsData.listings?.[0];
+  if (bestListing?.price?.current?.value) {
+    floorEth = weiToEth(bestListing.price.current.value);
+  }
+
+  const bestBid = bids[0]?.eth ?? 0;
+  const spreadPct = floorEth ? ((floorEth - bestBid) / floorEth) * 100 : null;
+  const prices = bids.map((b) => b.eth);
+  const sorted = prices.slice().sort((a, b) => a - b);
+  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  const bands = depthBuckets(prices);
+  const maxBandCount = bands.length ? Math.max(...bands.map((b) => b.count)) : 1;
+
+  if (json) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          collection: slug,
+          floor_eth: floorEth,
+          best_bid_eth: bestBid,
+          spread_pct: spreadPct !== null ? parseFloat(spreadPct.toFixed(2)) : null,
+          bid_count: bids.length,
+          median_bid_eth: parseFloat(median.toFixed(4)),
+          bids: bids.slice(0, limit),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return;
+  }
+
+  const W = 56;
+  const line = "─".repeat(W);
+  process.stdout.write(`\nbest-bids  •  ${slug}\n`);
+  process.stdout.write(line + "\n");
+
+  if (floorEth !== null) {
+    process.stdout.write(
+      `floor ask:   ${fmtEth(floorEth).padEnd(14)}  best bid: ${fmtEth(bestBid)}\n`,
+    );
+    if (spreadPct !== null) {
+      const sign = spreadPct >= 0 ? "+" : "";
+      process.stdout.write(
+        `bid/ask spread:  ${sign}${spreadPct.toFixed(1)}%  ` +
+          `(best bid is ${Math.abs(spreadPct).toFixed(1)}% ${spreadPct >= 0 ? "below" : "above"} floor)\n`,
+      );
+    }
+  } else {
+    process.stdout.write(`best bid:  ${fmtEth(bestBid)}\n`);
+  }
+  process.stdout.write(`bids shown:  ${bids.length}   median: ${fmtEth(median)}\n`);
+
+  if (bands.length > 1) {
+    process.stdout.write(line + "\n");
+    process.stdout.write("bid depth\n");
+    for (const band of bands.slice().reverse()) {
+      const label = `${band.lo.toFixed(3)}–${band.hi.toFixed(3)}`;
+      const b = bar(band.count / maxBandCount);
+      process.stdout.write(`  ${label.padEnd(16)}  ${b}  ${band.count}\n`);
+    }
+  }
+
+  process.stdout.write(line + "\n");
+  const showN = Math.min(bids.length, 10);
+  process.stdout.write(`${"price".padEnd(14)}  ${"offerer".padEnd(14)}  expires\n`);
+  process.stdout.write(line + "\n");
+  for (const bid of bids.slice(0, showN)) {
+    process.stdout.write(
+      `${fmtEth(bid.eth).padEnd(14)}  ${fmtAddr(bid.offerer).padEnd(14)}  ${fmtExpiry(bid.expiry)}\n`,
+    );
+  }
+  if (bids.length > 10) {
+    process.stdout.write(`  … ${bids.length - 10} more (--limit to expand)\n`);
+  }
+  process.stdout.write(line + "\n");
+}
+
+run().catch((err) => {
+  process.stderr.write(`error: ${err.message}\n`);
+  process.exit(1);
+});

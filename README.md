@@ -15,6 +15,40 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`rarity-rank`](tools/rarity-rank.mjs) | Rarity rank + trait breakdown for any token — OpenSea rarity rank, top-% callout, and per-trait collection frequency (rarest first). Answers "is this token worth its ask?" | shipped |
 | [`holder-overlap`](tools/holder-overlap.mjs) | Cross-collection holder overlap — fetches full holder sets via Blockscout, computes overlap count, overlap %, and Jaccard index. Surfaces top cross-holders by combined holdings. | shipped |
 | [`recent-sales`](tools/recent-sales.mjs) | Live trade flow — last N sales for any collection: price, seller, buyer, timestamp. Summary stats: vol, avg, median, high/low. Complements `collection-stats` with real transaction data. | shipped |
+| [`best-bids`](tools/best-bids.mjs) | Top collection offers (bids) — sell-side complement to `sweep-quote`. Best bid, bid/ask spread vs floor, bid depth chart, top bidders with expiry. Answers "what can I sell into right now?" | shipped |
+
+### best-bids
+
+"What will buyers actually pay right now?" — `best-bids` fetches live collection offers, computes the bid/ask spread vs the floor listing, and shows bid depth across price bands. The sell-side view before you decide to list or accept.
+
+```
+$ node tools/best-bids.mjs normies
+best-bids  •  normies  •  fetching…
+
+best-bids  •  normies
+────────────────────────────────────────────────────────
+floor ask:   0.4770 ETH      best bid: 0.7000 ETH
+bid/ask spread:  -46.8%  (best bid is 46.8% above floor)
+bids shown:  20   median: 0.3620 ETH
+────────────────────────────────────────────────────────
+bid depth
+  0.622–0.700       ███░░░░░░░░░░░  3
+  0.386–0.465       ██░░░░░░░░░░░░  2
+  0.308–0.386       ██████████████  15
+────────────────────────────────────────────────────────
+price           offerer         expires
+────────────────────────────────────────────────────────
+0.7000 ETH      0x4533…105b     89d
+0.6640 ETH      0x624d…7fb1     3h
+0.6620 ETH      0xef8c…f6d4     2d
+0.3910 ETH      0xf4bb…7eb4     2h
+  … 16 more (--limit to expand)
+────────────────────────────────────────────────────────
+```
+
+Flags: `--limit N` (default 20, max 100), `--json`.
+
+JSON for agents: `node tools/best-bids.mjs pudgypenguins --json`
 
 ### recent-sales
 
