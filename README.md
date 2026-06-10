@@ -16,6 +16,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`holder-overlap`](tools/holder-overlap.mjs) | Cross-collection holder overlap — fetches full holder sets via Blockscout, computes overlap count, overlap %, and Jaccard index. Surfaces top cross-holders by combined holdings. | shipped |
 | [`recent-sales`](tools/recent-sales.mjs) | Live trade flow — last N sales for any collection: price, seller, buyer, timestamp. Summary stats: vol, avg, median, high/low. Complements `collection-stats` with real transaction data. | shipped |
 | [`best-bids`](tools/best-bids.mjs) | Top collection offers (bids) — sell-side complement to `sweep-quote`. Best bid, bid/ask spread vs floor, bid depth chart, top bidders with expiry. Answers "what can I sell into right now?" | shipped |
+| [`token-events`](tools/token-events.mjs) | Full event history for a specific NFT — every sale, listing, bid, transfer, and cancellation in reverse-chronological order. Summary: total sales, vol, high sale, last sale age. Pairs with `rarity-rank` to answer "is this ask justified?" | shipped |
 
 ### best-bids
 
