@@ -9,6 +9,7 @@
 //   node collection-stats.mjs <slug> --json
 //   node collection-stats.mjs pudgypenguins azuki --json   # multi-collection compare
 
+import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -16,10 +17,17 @@ import { join } from "node:path";
 const BASE = "https://api.opensea.io/api/v2";
 
 function loadKey() {
+  try {
+    const k = execSync("security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w", {
+      encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+    if (k) return k;
+  } catch {}
+  if (process.env.OPENSEA_API_KEY) return process.env.OPENSEA_API_KEY;
   const envPath = join(homedir(), ".axiom/wallet.env");
   const content = readFileSync(envPath, "utf8");
   const match = content.match(/^OPENSEA_API_KEY=(.+)$/m);
-  if (!match) throw new Error("OPENSEA_API_KEY not found in ~/.axiom/wallet.env");
+  if (!match) throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
   return match[1].replace(/^["']|["']$/g, "").trim();
 }
 
