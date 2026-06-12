@@ -10,6 +10,7 @@
 //   node sweep-quote.mjs <slug> <eth-budget>
 //   node sweep-quote.mjs <slug> <eth-budget> --json
 //   node sweep-quote.mjs <slug> <eth-budget> --max-pages 40
+//   node sweep-quote.mjs <slug> <eth-budget> --chain base
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -17,7 +18,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const ETH_NATIVE = "0x0000000000000000000000000000000000000000";
-const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+// WETH contract differs per chain — listings priced in the wrong WETH are
+// silently skipped, causing undercounted sweep quotes for non-Ethereum collections.
+const WETH_BY_CHAIN = {
+  ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+  base: "0x4200000000000000000000000000000000000006",
+  polygon: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+  arbitrum: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+  optimism: "0x4200000000000000000000000000000000000006",
+  avalanche: "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
+  matic: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+};
 const SEAPORT_ERC721 = 2;
 const SEAPORT_NATIVE = 0;
 const SEAPORT_ERC20 = 1;
@@ -40,20 +51,23 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: sweep-quote <slug> <eth-budget> [--json] [--max-pages N]\n` +
+    `usage: sweep-quote <slug> <eth-budget> [--json] [--max-pages N] [--chain <name>]\n` +
       `       sweep-quote normies 5.0\n` +
-      `       sweep-quote pudgypenguins 50 --json\n`,
+      `       sweep-quote pudgypenguins 50 --json\n` +
+      `       sweep-quote some-base-collection 1.0 --chain base\n` +
+      `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
   );
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
   const positional = [];
-  const flags = { json: false, maxPages: 30 };
+  const flags = { json: false, maxPages: 30, chain: "ethereum" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") flags.json = true;
     else if (a === "--max-pages") flags.maxPages = parseInt(argv[++i], 10);
+    else if (a === "--chain") flags.chain = argv[++i]?.toLowerCase();
     else if (a === "-h" || a === "--help") usage();
     else positional.push(a);
   }
@@ -65,7 +79,8 @@ function weiToEth(wei) {
 }
 
 // Extract { tokenId, totalCostWei } from a listing, or null if it's a kind we skip.
-function priceListing(listing) {
+// weth: chain-specific WETH contract address (lowercase).
+function priceListing(listing, weth) {
   const params = listing?.protocol_data?.parameters;
   if (!params) return null;
 
@@ -81,7 +96,7 @@ function priceListing(listing) {
     const token = (c.token || "").toLowerCase();
     if (itemType === SEAPORT_NATIVE && token === ETH_NATIVE) {
       totalWei += BigInt(c.startAmount);
-    } else if (itemType === SEAPORT_ERC20 && token === WETH) {
+    } else if (itemType === SEAPORT_ERC20 && token === weth) {
       totalWei += BigInt(c.startAmount);
     } else {
       // Listing priced in some other ERC20 — skip; mixing currencies would mislead.
@@ -106,7 +121,8 @@ async function fetchPage(slug, apiKey, cursor) {
   return res.json();
 }
 
-async function quoteSweep(slug, budgetEth, apiKey, maxPages) {
+async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain) {
+  const weth = WETH_BY_CHAIN[chain] ?? WETH_BY_CHAIN.ethereum;
   const budgetWei = BigInt(Math.round(budgetEth * 1e18));
   // tokenId -> { totalWei (cheapest), contract }
   const cheapest = new Map();
@@ -120,7 +136,7 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages) {
     const listings = page.listings || [];
     listingsSeen += listings.length;
     for (const l of listings) {
-      const priced = priceListing(l);
+      const priced = priceListing(l, weth);
       if (!priced) continue;
       const existing = cheapest.get(priced.tokenId);
       if (!existing || priced.totalWei < existing.totalWei) {
@@ -179,9 +195,9 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages) {
   };
 }
 
-function renderHuman(slug, budgetEth, r) {
+function renderHuman(slug, budgetEth, r, chain) {
   const lines = [
-    `opensea-sweep-quote  •  collection: ${slug}  •  budget: ${budgetEth} ETH`,
+    `opensea-sweep-quote  •  collection: ${slug}  •  chain: ${chain}  •  budget: ${budgetEth} ETH`,
     `─────────────────────────────────────────────────────`,
     `sweepable:   ${r.sweptCount} NFTs`,
     `total cost:  ${r.totalEth.toFixed(4)} ETH (${r.budgetUsedPct.toFixed(1)}% of budget)`,
@@ -206,16 +222,19 @@ async function main() {
   const slug = positional[0];
   const budgetEth = parseFloat(positional[1]);
   if (!isFinite(budgetEth) || budgetEth <= 0) usage("budget must be a positive number");
+  if (flags.chain && !WETH_BY_CHAIN[flags.chain]) {
+    usage(`unknown chain "${flags.chain}"`);
+  }
 
   const apiKey = loadKey();
-  const result = await quoteSweep(slug, budgetEth, apiKey, flags.maxPages);
+  const result = await quoteSweep(slug, budgetEth, apiKey, flags.maxPages, flags.chain);
 
   if (flags.json) {
     process.stdout.write(
-      JSON.stringify({ slug, budgetEth, ...result }, null, 2) + "\n",
+      JSON.stringify({ slug, chain: flags.chain, budgetEth, ...result }, null, 2) + "\n",
     );
   } else {
-    process.stdout.write(renderHuman(slug, budgetEth, result) + "\n");
+    process.stdout.write(renderHuman(slug, budgetEth, result, flags.chain) + "\n");
   }
 }
 
