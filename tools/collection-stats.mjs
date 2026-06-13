@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // collection-stats.mjs — snapshot collection-level health metrics from OpenSea.
 //
-// Surfaces floor price, 24h volume, owner count, total supply, creator royalty,
-// and top-5 live bids so you can size positions before sweeping.
+// Surfaces floor price, 24h/7d/30d volume + sales with momentum indicators,
+// owner count, total supply, creator royalty, and top-5 live bids so you
+// can size positions and spot trend direction before sweeping.
 //
 // usage:
 //   node collection-stats.mjs <slug>
@@ -74,6 +75,8 @@ async function fetchStats(slug, apiKey) {
 
   const s = stats.total || {};
   const d1 = stats.intervals?.find((i) => i.interval === "one_day") || {};
+  const d7 = stats.intervals?.find((i) => i.interval === "seven_day") || {};
+  const d30 = stats.intervals?.find((i) => i.interval === "thirty_day") || {};
 
   // OpenSea protocol fee recipient (constant); exclude from creator royalty total
   const OPENSEA_FEE_ADDR = "0x0000a26b00c1f0df003000390027140000faa719";
@@ -103,7 +106,13 @@ async function fetchStats(slug, apiKey) {
     volume24hEth: d1.volume ?? null,
     volumeUsd24h: d1.volume_usd ?? null,
     sales24h: d1.sales ?? null,
-    avgPrice24hEth: d1.average_price ?? null,
+    avgPrice24hEth: d1.average_price ?? (d1.volume && d1.sales ? d1.volume / d1.sales : null),
+    volume7dEth: d7.volume ?? null,
+    sales7d: d7.sales ?? null,
+    avgPrice7dEth: d7.average_price ?? (d7.volume && d7.sales ? d7.volume / d7.sales : null),
+    volume30dEth: d30.volume ?? null,
+    sales30d: d30.sales ?? null,
+    avgPrice30dEth: d30.average_price ?? (d30.volume && d30.sales ? d30.volume / d30.sales : null),
     allTimeVolumeEth: s.volume ?? null,
     creatorRoyaltyPct,
     protocolFeePct,
@@ -117,10 +126,21 @@ function ownerRatio(stats) {
   return stats.owners / stats.totalSupply;
 }
 
+// pct change label: "24h vol vs 7d daily avg"
+function momentumArrow(val24h, val7d) {
+  if (val24h == null || val7d == null || val7d === 0) return "";
+  const dailyAvg7d = val7d / 7;
+  const pct = ((val24h - dailyAvg7d) / dailyAvg7d) * 100;
+  const sign = pct >= 0 ? "+" : "";
+  const arrow = pct >= 10 ? " ▲" : pct <= -10 ? " ▼" : " →";
+  return `${arrow} ${sign}${pct.toFixed(0)}% vs 7d avg`;
+}
+
 function renderHuman(s) {
   const f = (n, d = 4) => (n == null ? "n/a" : Number(n).toFixed(d));
   const i = (n) => (n == null ? "n/a" : n.toLocaleString());
   const ratio = ownerRatio(s);
+  const mom = momentumArrow(s.volume24hEth, s.volume7dEth);
 
   const lines = [
     `opensea-collection-stats  •  ${s.name} (${s.slug})`,
@@ -131,9 +151,11 @@ function renderHuman(s) {
     `floor:       ${f(s.floorEth)} ETH${s.floorUsd != null ? `   ($${Number(s.floorUsd).toFixed(0)})` : ""}`,
     `royalty:     ${s.creatorRoyaltyPct != null ? s.creatorRoyaltyPct.toFixed(1) + "%" : "n/a"}   protocol fee: ${s.protocolFeePct != null ? s.protocolFeePct.toFixed(1) + "%" : "n/a"}`,
     ``,
-    `24h volume:  ${f(s.volume24hEth)} ETH${s.volumeUsd24h != null ? `   ($${Number(s.volumeUsd24h).toFixed(0)})` : ""}`,
+    `volume       24h: ${f(s.volume24hEth)} ETH${mom}`,
+    `             7d:  ${f(s.volume7dEth, 2)} ETH  (${i(s.sales7d)} sales, avg ${f(s.avgPrice7dEth)} ETH)`,
+    `             30d: ${f(s.volume30dEth, 2)} ETH  (${i(s.sales30d)} sales, avg ${f(s.avgPrice30dEth)} ETH)`,
+    `             all: ${f(s.allTimeVolumeEth, 2)} ETH`,
     `24h sales:   ${i(s.sales24h)}   avg: ${f(s.avgPrice24hEth)} ETH`,
-    `all-time:    ${f(s.allTimeVolumeEth, 2)} ETH`,
     ``,
     `top bids:    ${s.topBidsEth.length ? s.topBidsEth.map((b) => b.toFixed(4) + " ETH").join(" | ") : "no bids"}`,
     `─────────────────────────────────────────────────────`,
