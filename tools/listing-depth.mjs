@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+// listing-depth.mjs — full listing order book in price bands for any OpenSea collection.
+//
+// "Is the floor thin or deep?" — fetches live listings and groups them into price
+// bands (10% increments above floor by default). Shows a bar chart of listing
+// density so you can see where the walls are and how much slippage a sweep will
+// incur before the next price tier.
+//
+// usage:
+//   node listing-depth.mjs <slug>
+//   node listing-depth.mjs <slug> --bands 5 --chain base
+//   node listing-depth.mjs <slug> --json
+//   node listing-depth.mjs pudgypenguins --bands 8
+
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const ETH_NATIVE = "0x0000000000000000000000000000000000000000";
+const WETH_BY_CHAIN = {
+  ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+  base: "0x4200000000000000000000000000000000000006",
+  polygon: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
+  arbitrum: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+  optimism: "0x4200000000000000000000000000000000000006",
+  avalanche: "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
+};
+const SEAPORT_ERC721 = 2;
+const SEAPORT_NATIVE = 0;
+const SEAPORT_ERC20 = 1;
+
+function loadKey() {
+  try {
+    const k = execSync("security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w", {
+      encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+    if (k) return k;
+  } catch {}
+  if (process.env.OPENSEA_API_KEY) return process.env.OPENSEA_API_KEY;
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  const content = readFileSync(envPath, "utf8");
+  const match = content.match(/^OPENSEA_API_KEY=(.+)$/m);
+  if (!match) throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
+  return match[1].replace(/^["']|["']$/g, "").trim();
+}
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    `usage: listing-depth <slug> [--bands N] [--pages N] [--chain <name>] [--json]\n` +
+      `       listing-depth normies\n` +
+      `       listing-depth pudgypenguins --bands 8 --json\n` +
+      `       listing-depth some-base-nft --chain base\n` +
+      `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  let slug = null;
+  let bands = 10;
+  let maxPages = 20;
+  let chain = "ethereum";
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") json = true;
+    else if (a === "--bands") bands = parseInt(argv[++i], 10);
+    else if (a === "--pages") maxPages = parseInt(argv[++i], 10);
+    else if (a === "--chain") chain = argv[++i]?.toLowerCase();
+    else if (a === "-h" || a === "--help") usage();
+    else if (slug === null) slug = a;
+    else usage(`unexpected argument: ${a}`);
+  }
+  if (!slug) usage("need <slug>");
+  if (!Number.isFinite(bands) || bands < 1 || bands > 50) usage("--bands must be 1-50");
+  if (!Number.isFinite(maxPages) || maxPages < 1) usage("--pages must be >= 1");
+  if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
+  return { slug, bands, maxPages, chain, json };
+}
+
+function weiToEth(wei) {
+  return Number(BigInt(wei)) / 1e18;
+}
+
+function priceListing(listing, weth) {
+  const params = listing?.protocol_data?.parameters;
+  if (!params) return null;
+  const offer = params.offer?.[0];
+  if (!offer || Number(offer.itemType) !== SEAPORT_ERC721) return null;
+  const tokenId = offer.identifierOrCriteria;
+  const considerations = params.consideration || [];
+  let totalWei = 0n;
+  for (const c of considerations) {
+    const itemType = Number(c.itemType);
+    const token = (c.token || "").toLowerCase();
+    if (itemType === SEAPORT_NATIVE && token === ETH_NATIVE) {
+      totalWei += BigInt(c.startAmount);
+    } else if (itemType === SEAPORT_ERC20 && token === weth) {
+      totalWei += BigInt(c.startAmount);
+    } else {
+      return null; // mixed currency — skip
+    }
+  }
+  if (totalWei === 0n) return null;
+  return { tokenId, totalWei };
+}
+
+async function fetchPage(slug, apiKey, cursor) {
+  const url = new URL(
+    `https://api.opensea.io/api/v2/listings/collection/${encodeURIComponent(slug)}/best`,
+  );
+  url.searchParams.set("limit", "50");
+  if (cursor) url.searchParams.set("next", cursor);
+  const res = await fetch(url, {
+    headers: { "X-API-KEY": apiKey, accept: "application/json" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`OpenSea ${res.status}: ${body.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
+async function fetchDepth(slug, apiKey, weth, maxPages) {
+  const seen = new Map(); // tokenId -> lowestWei (dedupe per token)
+  let cursor = "";
+  let pages = 0;
+
+  process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
+
+  while (pages < maxPages) {
+    const page = await fetchPage(slug, apiKey, cursor);
+    pages++;
+    for (const l of page.listings || []) {
+      const priced = priceListing(l, weth);
+      if (!priced) continue;
+      const existing = seen.get(priced.tokenId);
+      if (!existing || priced.totalWei < existing) {
+        seen.set(priced.tokenId, priced.totalWei);
+      }
+    }
+    cursor = page.next || "";
+    if (!cursor) break;
+  }
+
+  const prices = [];
+  for (const wei of seen.values()) {
+    prices.push(weiToEth(wei));
+  }
+  prices.sort((a, b) => a - b);
+
+  return { prices, pagesScanned: pages, uniqueTokens: prices.length };
+}
+
+function buildBands(prices, numBands) {
+  if (prices.length === 0) return [];
+  const floor = prices[0];
+  const step = 0.10; // 10% increment per band
+  const bands = [];
+  for (let i = 0; i < numBands; i++) {
+    const lo = floor * (1 + i * step);
+    const hi = floor * (1 + (i + 1) * step);
+    const items = prices.filter((p) => p >= lo * 0.9999 && p < hi * 0.9999);
+    bands.push({ lo, hi, count: items.length });
+  }
+  // Overflow band: anything above top band ceiling
+  const cutoff = floor * (1 + numBands * step);
+  const overflow = prices.filter((p) => p >= cutoff * 0.9999);
+  if (overflow.length > 0) {
+    bands.push({ lo: cutoff, hi: null, count: overflow.length });
+  }
+  return bands;
+}
+
+function bar(count, max, width = 20) {
+  if (max === 0 || count === 0) return "░".repeat(width);
+  const filled = Math.round((count / max) * width);
+  return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+function renderHuman(slug, chain, result, numBands) {
+  const { prices, pagesScanned, uniqueTokens } = result;
+  if (prices.length === 0) {
+    return `listing-depth  •  ${slug}  •  no active listings found`;
+  }
+
+  const floor = prices[0];
+  const median = prices[Math.floor(prices.length / 2)];
+  const top = prices[prices.length - 1];
+  const bands = buildBands(prices, numBands);
+  const maxCount = Math.max(...bands.map((b) => b.count));
+
+  // Find first zero-count gap between non-empty bands
+  let firstGapAt = null;
+  for (let i = 1; i < bands.length - 1; i++) {
+    if (bands[i].count === 0 && bands[i - 1].count > 0) {
+      firstGapAt = bands[i].lo;
+      break;
+    }
+  }
+
+  const f = (n) => n.toFixed(4);
+  const lines = [
+    `listing-depth  •  ${slug}  •  ${chain}`,
+    `─────────────────────────────────────────────────────────────────`,
+    `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
+    `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    firstGapAt
+      ? `first gap: ≥${f(firstGapAt)} ETH  (+${((firstGapAt / floor - 1) * 100).toFixed(0)}% above floor)`
+      : `no gaps in top ${numBands} price bands`,
+    `─────────────────────────────────────────────────────────────────`,
+    `price range (ETH)           count   pct   distribution         cum`,
+    `─────────────────────────────────────────────────────────────────`,
+  ];
+
+  let cumulative = 0;
+  for (const b of bands) {
+    cumulative += b.count;
+    const lo = f(b.lo);
+    const hi = b.hi ? f(b.hi) : "     ∞";
+    const range = `${lo}–${hi}`.padEnd(24);
+    const ct = String(b.count).padStart(5);
+    const pct = uniqueTokens > 0
+      ? ((b.count / uniqueTokens) * 100).toFixed(0).padStart(3) + "%"
+      : "  0%";
+    const cumStr = String(cumulative).padStart(5);
+    lines.push(`  ${range}  ${ct}  ${pct}  ${bar(b.count, maxCount)}  ${cumStr}`);
+  }
+
+  lines.push(`─────────────────────────────────────────────────────────────────`);
+  return lines.join("\n");
+}
+
+async function main() {
+  const { slug, bands, maxPages, chain, json } = parseArgs(process.argv.slice(2));
+  const weth = WETH_BY_CHAIN[chain];
+  const apiKey = loadKey();
+
+  const result = await fetchDepth(slug, apiKey, weth, maxPages);
+
+  if (json) {
+    const bandData = buildBands(result.prices, bands);
+    process.stdout.write(
+      JSON.stringify(
+        {
+          slug,
+          chain,
+          floor: result.prices[0] ?? null,
+          uniqueTokens: result.uniqueTokens,
+          pagesScanned: result.pagesScanned,
+          bands: bandData.map((b) => ({
+            loEth: parseFloat(b.lo.toFixed(6)),
+            hiEth: b.hi ? parseFloat(b.hi.toFixed(6)) : null,
+            count: b.count,
+          })),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else {
+    process.stdout.write(renderHuman(slug, chain, result, bands) + "\n");
+  }
+}
+
+main().catch((err) => {
+  process.stderr.write(`\nlisting-depth failed: ${err.message}\n`);
+  process.exit(1);
+});
