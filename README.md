@@ -17,6 +17,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`recent-sales`](tools/recent-sales.mjs) | Live trade flow — last N sales for any collection: price, seller, buyer, timestamp. Summary stats: vol, avg, median, high/low. Complements `collection-stats` with real transaction data. | shipped |
 | [`best-bids`](tools/best-bids.mjs) | Top collection offers (bids) — sell-side complement to `sweep-quote`. Best bid, bid/ask spread vs floor, bid depth chart, top bidders with expiry. Answers "what can I sell into right now?" | shipped |
 | [`token-events`](tools/token-events.mjs) | Full event history for a specific NFT — every sale, listing, bid, transfer, and cancellation in reverse-chronological order. Summary: total sales, vol, high sale, last sale age. Pairs with `rarity-rank` to answer "is this ask justified?" | shipped |
+| [`listing-depth`](tools/listing-depth.mjs) | Full listing order book in price bands — groups live listings into 10% increments above floor, shows density bar chart, cumulative count, and first price-gap. Answers "is the floor thin or deep?" | shipped |
 
 ### best-bids
 
@@ -245,6 +246,48 @@ JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`).
 ```
 $ node tools/rarity-rank.mjs pudgypenguins 8348 --json
 ```
+
+### listing-depth
+
+"Is the floor thin or deep?" — a floor price tells you what the cheapest listing costs; it doesn't tell
+you how many listings sit behind it or where the walls are. `listing-depth` fetches the full listing
+book, dedupes per token, and groups results into 10% price bands above the floor. The bar chart makes
+wall-vs-thin-air immediately visible; the first-gap line tells you where listings dry up.
+
+```
+$ node tools/listing-depth.mjs normies
+listing-depth  •  normies  •  fetching…
+
+listing-depth  •  normies  •  ethereum
+─────────────────────────────────────────────────────────────────
+floor:    0.4770 ETH   median: 0.5490 ETH   ceiling: 1.2000 ETH
+listings: 312 unique tokens  (7 pages scanned)
+first gap: ≥0.6678 ETH  (+40% above floor)
+─────────────────────────────────────────────────────────────────
+price range (ETH)           count   pct   distribution         cum
+─────────────────────────────────────────────────────────────────
+  0.4770–0.5247             112   36%  ████████████████████   112
+  0.5247–0.5724              87   28%  ███████████████░░░░░   199
+  0.5724–0.6201              63   20%  ████████████░░░░░░░░   262
+  0.6201–0.6678              38   12%  ███████░░░░░░░░░░░░░   300
+  0.6678–0.7155               0    0%  ░░░░░░░░░░░░░░░░░░░░   300  ← gap
+  0.7155–0.7632               4    1%  █░░░░░░░░░░░░░░░░░░░   304
+  0.7632–0.8109               3    1%  █░░░░░░░░░░░░░░░░░░░   307
+  0.8109–0.8586               1    0%  ░░░░░░░░░░░░░░░░░░░░   308
+  0.8586–0.9063               0    0%  ░░░░░░░░░░░░░░░░░░░░   308
+  0.9063–∞                    4    1%  █░░░░░░░░░░░░░░░░░░░   312
+─────────────────────────────────────────────────────────────────
+```
+
+Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--chain <name>`, `--json`.
+
+JSON for agents (per-band loEth/hiEth/count array):
+```
+$ node tools/listing-depth.mjs pudgypenguins --bands 8 --json
+```
+
+Pairs with `sweep-quote` (cost to sweep N tokens) and `best-bids` (sell-side depth) for a
+complete market-structure picture.
 
 ## Auth
 
