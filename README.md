@@ -18,6 +18,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`best-bids`](tools/best-bids.mjs) | Top collection offers (bids) — sell-side complement to `sweep-quote`. Best bid, bid/ask spread vs floor, bid depth chart, top bidders with expiry. Answers "what can I sell into right now?" | shipped |
 | [`token-events`](tools/token-events.mjs) | Full event history for a specific NFT — every sale, listing, bid, transfer, and cancellation in reverse-chronological order. Summary: total sales, vol, high sale, last sale age. Pairs with `rarity-rank` to answer "is this ask justified?" | shipped |
 | [`listing-depth`](tools/listing-depth.mjs) | Full listing order book in price bands — groups live listings into 10% increments above floor, shows density bar chart, cumulative count, and first price-gap. Answers "is the floor thin or deep?" | shipped |
+| [`trending`](tools/trending.mjs) | Top NFT collections by volume with 24h momentum — ranks the top N collections by 1d/7d/30d volume, shows floor price, sales count, and 24h-vs-avg momentum indicator (^^ / ^ / -> / v / vv). Answers "what's hot right now?" | shipped |
 
 ### best-bids
 
@@ -288,6 +289,30 @@ $ node tools/listing-depth.mjs pudgypenguins --bands 8 --json
 
 Pairs with `sweep-quote` (cost to sweep N tokens) and `best-bids` (sell-side depth) for a
 complete market-structure picture.
+
+### trending
+
+"What's moving right now?" — `trending` surfaces the top NFT collections by volume for the chosen period (1d, 7d, or 30d), then annotates each with 24h momentum vs the 7-day daily average. Useful for agents scanning for opportunity before running `sweep-quote` or `listing-depth`.
+
+```
+$ node tools/trending.mjs --limit 8
+trendings  *  ethereum  *  top 8 by 7d volume
+----------------------------------------------------------------------------------------
+#    collection                    floor (ETH)        7d vol    sales  24h vs avg
+----------------------------------------------------------------------------------------
+1    CryptoPunks                         33.50          791.2      17   -> -8%
+2    Bored Ape Yacht Club                 9.35          668.6      66  ^^ +96%
+3    Pudgy Penguins                       4.65          463.1      97   ^  +45%
+4    Mutant Ape Yacht Club                1.39          200.2     130   -> -1%
+5    Blupets                              0.02          192.4  16,831  vv  -71%
+----------------------------------------------------------------------------------------
+24h momentum vs 7d daily avg  |  ^^ >+50%  ^ +10-50%  -> flat  v -50%  vv <-50%
+```
+
+Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum), `--json`.
+
+JSON for agents: `node tools/trending.mjs --period 1d --limit 20 --json`
+
 
 ## Auth
 
