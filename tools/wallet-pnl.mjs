@@ -1,0 +1,420 @@
+#!/usr/bin/env node
+// wallet-pnl.mjs — realized and unrealized P&L for an NFT wallet.
+//
+// wallet-holdings shows what you have at floor value; wallet-pnl shows how
+// you did. Fetches all sale events for a wallet, separates buys from sells,
+// matches them FIFO per token, and computes realized gain/loss. For open
+// positions it fetches current floor price and shows unrealized P&L.
+//
+// usage:
+//   node wallet-pnl.mjs <address> [options]
+//   node wallet-pnl.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+//   node wallet-pnl.mjs 0xd8... --limit 200 --chain base --json
+//
+// Flags:
+//   --chain <name>    chain to query (default: ethereum; also base, polygon)
+//   --limit N         max sale events to analyze (default 100, max 500)
+//   --top N           top N wins/losses to show in table (default 5)
+//   --json            machine-readable output
+
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const OS_BASE = "https://api.opensea.io/api/v2";
+
+// ── auth ──────────────────────────────────────────────────────────────────────
+
+function loadKey() {
+  try {
+    const k = execSync(
+      "security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w",
+      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    ).trim();
+    if (k) return k;
+  } catch {}
+  if (process.env.OPENSEA_API_KEY?.trim()) return process.env.OPENSEA_API_KEY.trim();
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  try {
+    const raw = readFileSync(envPath, "utf8");
+    const m = raw.match(/^OPENSEA_API_KEY=(.+)$/m);
+    if (m) return m[1].replace(/^["']|["']$/g, "").trim();
+  } catch {}
+  throw new Error("OPENSEA_API_KEY not found — set in keychain or ~/.axiom/wallet.env");
+}
+
+// ── args ──────────────────────────────────────────────────────────────────────
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    "usage: wallet-pnl <address> [--chain ethereum] [--limit 100] [--top 5] [--json]\n" +
+      "       wallet-pnl 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\n" +
+      "       wallet-pnl 0xd8... --limit 200 --json\n",
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  const args = { address: null, chain: "ethereum", limit: 100, top: 5, json: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") args.json = true;
+    else if (a === "-h" || a === "--help") usage();
+    else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
+    else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(500, Math.max(1, parseInt(argv[++i], 10)));
+    else if (a === "--top" && argv[i + 1]) args.top = Math.max(1, parseInt(argv[++i], 10));
+    else if (!args.address) args.address = a;
+  }
+  if (!args.address) usage("address required");
+  return args;
+}
+
+// ── API ───────────────────────────────────────────────────────────────────────
+
+async function osGet(path, apiKey, params = {}) {
+  const qs = new URLSearchParams(
+    Object.entries(params)
+      .filter(([, v]) => v != null)
+      .map(([k, v]) => [k, String(v)]),
+  ).toString();
+  const url = `${OS_BASE}${path}${qs ? "?" + qs : ""}`;
+  const res = await fetch(url, {
+    headers: { "x-api-key": apiKey, accept: "application/json" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`OpenSea ${res.status} on ${path}: ${body.slice(0, 200)}`);
+  }
+  return res.json();
+}
+
+function weiToEth(quantity, decimals = 18) {
+  if (!quantity) return null;
+  return Number(BigInt(quantity)) / Math.pow(10, decimals);
+}
+
+function ethPrice(payment) {
+  if (!payment) return null;
+  const sym = (payment.symbol ?? "").toUpperCase();
+  if (sym !== "ETH" && sym !== "WETH") return null;
+  return weiToEth(payment.quantity, payment.decimals ?? 18);
+}
+
+// ── fetch all sale events for a wallet ────────────────────────────────────────
+
+async function fetchSaleEvents(address, chain, apiKey, maxEvents) {
+  const events = [];
+  let next = null;
+  const pageSize = 50;
+
+  while (events.length < maxEvents) {
+    const params = {
+      event_type: "sale",
+      chain,
+      limit: Math.min(pageSize, maxEvents - events.length),
+    };
+    if (next) params.next = next;
+
+    const data = await osGet(`/events/accounts/${address}`, apiKey, params);
+    const page = data.asset_events ?? [];
+    events.push(...page);
+
+    next = data.next;
+    if (!next || page.length === 0) break;
+  }
+
+  return events;
+}
+
+// ── fetch collection floor price ─────────────────────────────────────────────
+
+async function fetchFloor(slug, apiKey) {
+  try {
+    const data = await osGet(`/collections/${slug}`, apiKey);
+    return data?.collection?.stats?.floor_price ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// ── classify events into buys / sells ────────────────────────────────────────
+//
+// Sorts events oldest-first so FIFO matching is correct.
+
+function classifyEvents(events, walletAddr) {
+  const wallet = walletAddr.toLowerCase();
+  const buys = new Map();  // key → [{price, date, slug, tokenId}]
+  const sells = new Map();
+
+  const sorted = [...events].sort((a, b) => {
+    const da = new Date(a.closing_date ?? a.created_date ?? 0).getTime();
+    const db = new Date(b.closing_date ?? b.created_date ?? 0).getTime();
+    return da - db;
+  });
+
+  for (const ev of sorted) {
+    if (ev.event_type !== "sale") continue;
+    const price = ethPrice(ev.payment);
+    if (price == null || price <= 0) continue;
+
+    const nft = ev.nft;
+    if (!nft) continue;
+    const slug = nft.collection ?? "unknown";
+    const tokenId = String(nft.identifier ?? "0");
+    const key = `${slug}/${tokenId}`;
+    const date = ev.closing_date ?? ev.created_date ?? null;
+    const entry = { price, date, slug, tokenId };
+
+    const seller = (ev.seller ?? "").toLowerCase();
+    const taker = (ev.taker ?? "").toLowerCase();
+
+    const isSeller = seller === wallet;
+    const isBuyer = taker === wallet || (!isSeller);
+
+    if (isSeller && isBuyer) continue; // self-trade edge case
+
+    if (isSeller) {
+      if (!sells.has(key)) sells.set(key, []);
+      sells.get(key).push(entry);
+    } else {
+      if (!buys.has(key)) buys.set(key, []);
+      buys.get(key).push(entry);
+    }
+  }
+
+  return { buys, sells };
+}
+
+// ── FIFO P&L matching ─────────────────────────────────────────────────────────
+
+function computeRealizedPnl(buys, sells) {
+  const positions = [];
+
+  for (const [key, sellList] of sells) {
+    const buyQueue = buys.get(key) ? [...buys.get(key)] : [];
+    for (const sell of sellList) {
+      if (buyQueue.length === 0) {
+        positions.push({
+          key,
+          slug: sell.slug,
+          tokenId: sell.tokenId,
+          buyPrice: null,
+          sellPrice: sell.price,
+          pnl: null,
+          buyDate: null,
+          sellDate: sell.date,
+          note: "no-cost-basis",
+        });
+        continue;
+      }
+      const buy = buyQueue.shift();
+      positions.push({
+        key,
+        slug: sell.slug,
+        tokenId: sell.tokenId,
+        buyPrice: buy.price,
+        sellPrice: sell.price,
+        pnl: sell.price - buy.price,
+        buyDate: buy.date,
+        sellDate: sell.date,
+      });
+    }
+  }
+
+  return positions;
+}
+
+// ── open positions (buys without matching sells) ──────────────────────────────
+
+function computeOpenPositions(buys, sells) {
+  const open = [];
+  for (const [key, buyList] of buys) {
+    const consumed = (sells.get(key) ?? []).length;
+    for (const buy of buyList.slice(consumed)) {
+      open.push({ key, slug: buy.slug, tokenId: buy.tokenId, buyPrice: buy.price, buyDate: buy.date });
+    }
+  }
+  return open;
+}
+
+// ── formatting ────────────────────────────────────────────────────────────────
+
+function fEth(n, sign = false) {
+  if (n == null) return "n/a";
+  const s = n.toFixed(4);
+  return sign ? (n >= 0 ? `+${s}` : s) : s;
+}
+
+function shortKey(key) {
+  const parts = key.split("/");
+  const tokenId = parts.pop();
+  const slug = parts.join("/").slice(0, 20);
+  return `${slug}#${tokenId}`;
+}
+
+// ── main ──────────────────────────────────────────────────────────────────────
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const apiKey = loadKey();
+  const wallet = args.address.toLowerCase();
+
+  if (!args.json) {
+    process.stdout.write(`wallet-pnl  •  ${args.address.slice(0, 10)}…  •  fetching sale events…\n`);
+  }
+
+  const events = await fetchSaleEvents(args.address, args.chain, apiKey, args.limit);
+
+  if (events.length === 0) {
+    if (args.json) {
+      console.log(JSON.stringify({ address: args.address, chain: args.chain, events: 0, realized: [], open: [] }));
+    } else {
+      console.log(`no sale events found for ${args.address} on ${args.chain}`);
+    }
+    return;
+  }
+
+  const { buys, sells } = classifyEvents(events, wallet);
+  const realized = computeRealizedPnl(buys, sells);
+  const open = computeOpenPositions(buys, sells);
+
+  // Fetch floor prices for open positions
+  const slugsNeeded = [...new Set(open.map((p) => p.slug))];
+  const floorMap = new Map();
+  if (slugsNeeded.length > 0 && !args.json) {
+    process.stdout.write(`  fetching floor prices for ${slugsNeeded.length} open collection(s)…\n`);
+  }
+  await Promise.all(
+    slugsNeeded.map(async (slug) => {
+      const floor = await fetchFloor(slug, apiKey);
+      if (floor != null) floorMap.set(slug, floor);
+    }),
+  );
+
+  // Summary stats
+  const realizedWithBasis = realized.filter((r) => r.pnl != null);
+  const totalIn = realizedWithBasis.reduce((s, r) => s + r.buyPrice, 0);
+  const totalOut = realizedWithBasis.reduce((s, r) => s + r.sellPrice, 0);
+  const totalRealized = totalOut - totalIn;
+  const wins = realizedWithBasis.filter((r) => r.pnl > 0).length;
+  const losses = realizedWithBasis.filter((r) => r.pnl <= 0).length;
+  const winRate = realizedWithBasis.length > 0 ? Math.round((wins / realizedWithBasis.length) * 100) : null;
+
+  const openCostBasis = open.reduce((s, p) => s + (p.buyPrice ?? 0), 0);
+  const openFloorValue = open.reduce((s, p) => {
+    const floor = floorMap.get(p.slug);
+    return s + (floor != null ? floor : p.buyPrice ?? 0);
+  }, 0);
+  const totalUnrealized = openFloorValue - openCostBasis;
+  const totalNet = totalRealized + totalUnrealized;
+
+  // Top wins / losses
+  const sortedByPnl = [...realizedWithBasis].sort((a, b) => b.pnl - a.pnl);
+  const topWins = sortedByPnl.slice(0, args.top).filter((p) => p.pnl > 0);
+  const topLosses = sortedByPnl.slice(-args.top).reverse().filter((p) => p.pnl < 0);
+
+  if (args.json) {
+    console.log(
+      JSON.stringify(
+        {
+          address: args.address,
+          chain: args.chain,
+          eventsAnalyzed: events.length,
+          realized: {
+            count: realizedWithBasis.length,
+            totalIn,
+            totalOut,
+            net: totalRealized,
+            wins,
+            losses,
+            winRate,
+          },
+          unrealized: {
+            openPositions: open.length,
+            costBasis: openCostBasis,
+            floorValue: openFloorValue,
+            net: totalUnrealized,
+          },
+          totalNet,
+          positions: realized,
+          openPositions: open.map((p) => ({
+            ...p,
+            currentFloor: floorMap.get(p.slug) ?? null,
+            unrealizedPnl:
+              floorMap.get(p.slug) != null ? floorMap.get(p.slug) - (p.buyPrice ?? 0) : null,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  // Human-readable output
+  const sep = "─".repeat(66);
+  console.log();
+  console.log(`wallet-pnl  •  ${args.address}  •  ${args.chain}`);
+  console.log(sep);
+  console.log(
+    `events analyzed: ${events.length}   buys: ${buys.size} tokens   sells: ${sells.size} tokens   open: ${open.length}`,
+  );
+  console.log();
+
+  console.log(`REALIZED P&L  (${realizedWithBasis.length} closed position${realizedWithBasis.length !== 1 ? "s" : ""})`);
+  if (realizedWithBasis.length > 0) {
+    console.log(`  total in:    ${fEth(totalIn)} ETH     total out:  ${fEth(totalOut)} ETH`);
+    console.log(
+      `  realized:    ${fEth(totalRealized, true)} ETH     win rate:   ${winRate}%  (${wins}W / ${losses}L)`,
+    );
+  } else {
+    console.log(`  (no matched buy/sell pairs in ${events.length} events)`);
+  }
+  console.log();
+
+  console.log(
+    `UNREALIZED P&L  (${open.length} open position${open.length !== 1 ? "s" : ""}${open.length > 0 ? ", vs. collection floor" : ""})`,
+  );
+  if (open.length > 0) {
+    const floorsKnown = open.filter((p) => floorMap.has(p.slug)).length;
+    console.log(
+      `  cost basis:   ${fEth(openCostBasis)} ETH     floor value: ${fEth(openFloorValue)} ETH  (${floorsKnown}/${open.length} floors fetched)`,
+    );
+    console.log(`  unrealized:   ${fEth(totalUnrealized, true)} ETH`);
+  } else {
+    console.log(`  (no open positions)`);
+  }
+  console.log();
+
+  console.log(`TOTAL NET P&L:  ${fEth(totalNet, true)} ETH`);
+
+  if (topWins.length > 0) {
+    console.log();
+    console.log(`Top ${topWins.length} win${topWins.length !== 1 ? "s" : ""}:`);
+    for (const p of topWins) {
+      const label = shortKey(p.key).padEnd(26);
+      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH)`);
+    }
+  }
+
+  if (topLosses.length > 0) {
+    console.log();
+    console.log(`Top ${topLosses.length} loss${topLosses.length !== 1 ? "es" : ""}:`);
+    for (const p of topLosses) {
+      const label = shortKey(p.key).padEnd(26);
+      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH)`);
+    }
+  }
+
+  console.log(sep);
+  if (events.length >= args.limit) {
+    console.log(`note: capped at --limit ${args.limit} events; increase for fuller history`);
+  }
+}
+
+main().catch((err) => {
+  process.stderr.write(`error: ${err.message}\n`);
+  process.exit(1);
+});

@@ -19,6 +19,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`token-events`](tools/token-events.mjs) | Full event history for a specific NFT — every sale, listing, bid, transfer, and cancellation in reverse-chronological order. Summary: total sales, vol, high sale, last sale age. Pairs with `rarity-rank` to answer "is this ask justified?" | shipped |
 | [`listing-depth`](tools/listing-depth.mjs) | Full listing order book in price bands — groups live listings into 10% increments above floor, shows density bar chart, cumulative count, and first price-gap. Answers "is the floor thin or deep?" | shipped |
 | [`trending`](tools/trending.mjs) | Top NFT collections by volume with 24h momentum — ranks the top N collections by 1d/7d/30d volume, shows floor price, sales count, and 24h-vs-avg momentum indicator (^^ / ^ / -> / v / vv). Answers "what's hot right now?" | shipped |
+| [`wallet-pnl`](tools/wallet-pnl.mjs) | Realized + unrealized P&L for a wallet — fetches all sale events, separates buys from sells, matches FIFO per token, and computes realized gain/loss. Fetches current floor for open positions to show unrealized P&L. Complements `wallet-holdings`. | shipped |
 
 ### best-bids
 
@@ -289,6 +290,45 @@ $ node tools/listing-depth.mjs pudgypenguins --bands 8 --json
 
 Pairs with `sweep-quote` (cost to sweep N tokens) and `best-bids` (sell-side depth) for a
 complete market-structure picture.
+
+### wallet-pnl
+
+"How did I actually do?" — `wallet-holdings` shows current portfolio value at floor; `wallet-pnl` shows your trading history. Fetches all ETH/WETH sale events for a wallet, classifies each as a buy or sell, matches them FIFO per token, and computes realized gain/loss. Then fetches live floor prices for any open positions to show unrealized P&L.
+
+```
+$ node tools/wallet-pnl.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+wallet-pnl  •  0xd8dA6BF2…  •  fetching sale events…
+  fetching floor prices for 4 open collection(s)…
+
+wallet-pnl  •  0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045  •  ethereum
+──────────────────────────────────────────────────────────────────
+events analyzed: 100   buys: 34 tokens   sells: 28 tokens   open: 6
+
+REALIZED P&L  (28 closed positions)
+  total in:    52.1400 ETH     total out:  67.8300 ETH
+  realized:    +15.6900 ETH     win rate:   71%  (20W / 8L)
+
+UNREALIZED P&L  (6 open positions, vs. collection floor)
+  cost basis:   8.4200 ETH     floor value: 9.1500 ETH  (4/6 floors fetched)
+  unrealized:   +0.7300 ETH
+
+TOTAL NET P&L:  +16.4200 ETH
+
+Top 5 wins:
+  boredapeyachtclub#4231    bought 8.5000 → sold 14.2000  (+5.7000 ETH)
+  pudgypenguins#8348        bought 3.1000 → sold  6.4000  (+3.3000 ETH)
+
+Top 2 losses:
+  azuki#1201                bought 5.2000 → sold  3.8000  (-1.4000 ETH)
+──────────────────────────────────────────────────────────────────
+note: capped at --limit 100 events; increase for fuller history
+```
+
+Flags: `--chain <name>` (default ethereum), `--limit N` (default 100, max 500), `--top N` (wins/losses shown, default 5), `--json`.
+
+Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
+
+JSON for agents: `node tools/wallet-pnl.mjs 0xd8... --json`
 
 ### trending
 
