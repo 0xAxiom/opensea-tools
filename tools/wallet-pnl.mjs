@@ -132,8 +132,8 @@ async function fetchSaleEvents(address, chain, apiKey, maxEvents) {
 
 async function fetchFloor(slug, apiKey) {
   try {
-    const data = await osGet(`/collections/${slug}`, apiKey);
-    return data?.collection?.stats?.floor_price ?? null;
+    const data = await osGet(`/collections/${slug}/stats`, apiKey);
+    return data?.total?.floor_price ?? null;
   } catch {
     return null;
   }

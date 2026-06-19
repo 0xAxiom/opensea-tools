@@ -20,6 +20,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`listing-depth`](tools/listing-depth.mjs) | Full listing order book in price bands — groups live listings into 10% increments above floor, shows density bar chart, cumulative count, and first price-gap. Answers "is the floor thin or deep?" | shipped |
 | [`trending`](tools/trending.mjs) | Top NFT collections by volume with 24h momentum — ranks the top N collections by 1d/7d/30d volume, shows floor price, sales count, and 24h-vs-avg momentum indicator (^^ / ^ / -> / v / vv). Answers "what's hot right now?" | shipped |
 | [`wallet-pnl`](tools/wallet-pnl.mjs) | Realized + unrealized P&L for a wallet — fetches all sale events, separates buys from sells, matches FIFO per token, and computes realized gain/loss. Fetches current floor for open positions to show unrealized P&L. Complements `wallet-holdings`. | shipped |
+| [`collection-search`](tools/collection-search.mjs) | Slug discovery — find OpenSea collection slugs by name keyword. Tries direct slug normalizations first, then scans top-volume collections for matches. The missing entry point: use this when you don't know the slug yet. | shipped |
 
 ### best-bids
 
@@ -352,6 +353,42 @@ trendings  *  ethereum  *  top 8 by 7d volume
 Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum), `--json`.
 
 JSON for agents: `node tools/trending.mjs --period 1d --limit 20 --json`
+
+### collection-search
+
+"What's the slug for X?" — all other tools take a collection slug, but agents often don't know it. `collection-search` bridges the gap: given a name keyword (e.g. `"pudgy penguins"`, `normies`), it tries probable slug normalizations via direct API lookup first, then falls back to scanning top-volume collections for keyword matches. Returns floor, 7d volume, and chain alongside each hit.
+
+```
+$ node tools/collection-search.mjs "pudgy penguins"
+collection-search  •  "pudgy penguins"  •  looking up…
+
+────────────────────────────────────────────────────────────────────────
+[direct]  slug: pudgy-penguins   name: Pudgy Penguins
+        chain: ethereum
+        floor: 4.6500 ETH  7d-vol: 463.1000 ETH
+        Pudgy Penguins is a collection of 8,888 NFTs...
+
+────────────────────────────────────────────────────────────────────────
+Use the slug with: collection-stats <slug>  |  sweep-quote <slug>  |  listing-depth <slug>
+```
+
+When no direct match is found, scans the top 100 collections by 7d volume:
+
+```
+$ node tools/collection-search.mjs "bored ape"
+collection-search  •  "bored ape"  •  looking up…
+  no direct slug match — scanning top 100 by 7d volume…
+  enriching 2 match(es)…
+
+────────────────────────────────────────────────────────────────────────
+[scan]    slug: boredapeyachtclub   name: Bored Ape Yacht Club
+        chain: ethereum
+        floor: 9.3500 ETH  7d-vol: 668.6000 ETH
+```
+
+Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100), `--json`.
+
+JSON for agents: `node tools/collection-search.mjs azuki --json`
 
 
 ## Auth
