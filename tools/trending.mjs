@@ -196,7 +196,7 @@ async function main() {
   const periodLabel = { "1d": "24h vol", "7d": "7d vol ", "30d": "30d vol" }[period];
 
   const SEP = "-".repeat(88);
-  console.log(`\ntrendings  *  ${chain}  *  top ${rows.length} by ${period} volume`);
+  console.log(`\ntrending  *  ${chain}  *  top ${rows.length} by ${period} volume`);
   console.log(SEP);
   console.log(
     `${pad("#", 3)}  ${pad("collection", 28)}  ${pad("floor (ETH)", 11, true)}  ${pad(periodLabel, 13, true)}  ${pad("sales", 6, true)}  24h vs avg`,

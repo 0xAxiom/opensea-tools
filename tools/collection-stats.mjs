@@ -69,8 +69,8 @@ async function fetchStats(slug, apiKey) {
   const [col, stats, offers] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey),
     osGet(`/collections/${slug}/stats`, apiKey),
-    // top bids: collection-level offers, best 5
-    osGet(`/offers/collection/${slug}/best?limit=5`, apiKey).catch(() => ({ offers: [] })),
+    // top bids: /offers/collection/{slug} returns offers sorted by price desc
+    osGet(`/offers/collection/${slug}?limit=5`, apiKey).catch(() => ({ offers: [] })),
   ]);
 
   const s = stats.total || {};
@@ -89,10 +89,16 @@ async function fetchStats(slug, apiKey) {
       ?.filter((f) => f.required && f.recipient?.toLowerCase() === OPENSEA_FEE_ADDR)
       .reduce((sum, f) => sum + (f.fee || 0), 0) ?? 0;
 
-  const topBids = (offers.offers || []).map((o) => {
-    const priceWei = o.price?.value || o.current_price || "0";
-    return Number(BigInt(priceWei)) / 1e18;
-  });
+  // Parse bids: protocol_data.parameters.offer[0].startAmount is wei (WETH=itemType1, ETH=itemType0)
+  const topBids = (offers.offers || [])
+    .map((o) => {
+      const offerItem = o.protocol_data?.parameters?.offer?.[0];
+      if (!offerItem || (offerItem.itemType !== 1 && offerItem.itemType !== 0)) return null;
+      const eth = Number(BigInt(offerItem.startAmount || "0")) / 1e18;
+      return eth > 0 ? eth : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b - a);
 
   return {
     slug,
