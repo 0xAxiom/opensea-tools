@@ -10,12 +10,14 @@
 //   node wallet-pnl.mjs <address> [options]
 //   node wallet-pnl.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
 //   node wallet-pnl.mjs 0xd8... --limit 200 --chain base --json
+//   node wallet-pnl.mjs 0xd8... --by-collection
 //
 // Flags:
-//   --chain <name>    chain to query (default: ethereum; also base, polygon)
-//   --limit N         max sale events to analyze (default 100, max 500)
-//   --top N           top N wins/losses to show in table (default 5)
-//   --json            machine-readable output
+//   --chain <name>       chain to query (default: ethereum; also base, polygon)
+//   --limit N            max sale events to analyze (default 100, max 500)
+//   --top N              top N wins/losses to show in table (default 5)
+//   --by-collection      add per-collection P&L breakdown
+//   --json               machine-readable output
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -49,15 +51,15 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: wallet-pnl <address> [--chain ethereum] [--limit 100] [--top 5] [--json]\n" +
+    "usage: wallet-pnl <address> [--chain ethereum] [--limit 100] [--top 5] [--by-collection] [--json]\n" +
       "       wallet-pnl 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\n" +
-      "       wallet-pnl 0xd8... --limit 200 --json\n",
+      "       wallet-pnl 0xd8... --limit 200 --by-collection --json\n",
   );
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
-  const args = { address: null, chain: "ethereum", limit: 100, top: 5, json: false };
+  const args = { address: null, chain: "ethereum", limit: 100, top: 5, byCollection: false, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
@@ -65,6 +67,7 @@ function parseArgs(argv) {
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
     else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(500, Math.max(1, parseInt(argv[++i], 10)));
     else if (a === "--top" && argv[i + 1]) args.top = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--by-collection") args.byCollection = true;
     else if (!args.address) args.address = a;
   }
   if (!args.address) usage("address required");
@@ -168,11 +171,14 @@ function classifyEvents(events, walletAddr) {
     const entry = { price, date, slug, tokenId };
 
     const seller = (ev.seller ?? "").toLowerCase();
-    const taker = (ev.taker ?? "").toLowerCase();
+    // OpenSea v2 sale events use "buyer" (not "taker") for the purchasing wallet
+    const buyer = (ev.buyer ?? ev.taker ?? "").toLowerCase();
 
     const isSeller = seller === wallet;
-    const isBuyer = taker === wallet || (!isSeller);
+    const isBuyer = buyer === wallet;
 
+    // skip events where this wallet is neither party
+    if (!isSeller && !isBuyer) continue;
     if (isSeller && isBuyer) continue; // self-trade edge case
 
     if (isSeller) {
@@ -254,6 +260,40 @@ function shortKey(key) {
   return `${slug}#${tokenId}`;
 }
 
+// ── per-collection breakdown ───────────────────────────────────────────────────
+
+function buildCollectionBreakdown(realized, open, floorMap) {
+  const cols = new Map();
+
+  const ensure = (slug) => {
+    if (!cols.has(slug)) {
+      cols.set(slug, { slug, realizedPnl: 0, closed: 0, openCount: 0, costBasis: 0, floorValue: 0 });
+    }
+    return cols.get(slug);
+  };
+
+  for (const r of realized) {
+    if (r.pnl == null) continue;
+    const c = ensure(r.slug);
+    c.realizedPnl += r.pnl;
+    c.closed++;
+  }
+
+  for (const p of open) {
+    const c = ensure(p.slug);
+    c.openCount++;
+    c.costBasis += p.buyPrice ?? 0;
+    const floor = floorMap.get(p.slug);
+    c.floorValue += floor != null ? floor : p.buyPrice ?? 0;
+  }
+
+  return [...cols.values()].sort((a, b) => {
+    const aNet = a.realizedPnl + (a.floorValue - a.costBasis);
+    const bNet = b.realizedPnl + (b.floorValue - b.costBasis);
+    return bNet - aNet;
+  });
+}
+
 // ── main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -315,41 +355,39 @@ async function main() {
   const topWins = sortedByPnl.slice(0, args.top).filter((p) => p.pnl > 0);
   const topLosses = sortedByPnl.slice(-args.top).reverse().filter((p) => p.pnl < 0);
 
+  const colBreakdown = args.byCollection ? buildCollectionBreakdown(realized, open, floorMap) : null;
+
   if (args.json) {
-    console.log(
-      JSON.stringify(
-        {
-          address: args.address,
-          chain: args.chain,
-          eventsAnalyzed: events.length,
-          realized: {
-            count: realizedWithBasis.length,
-            totalIn,
-            totalOut,
-            net: totalRealized,
-            wins,
-            losses,
-            winRate,
-          },
-          unrealized: {
-            openPositions: open.length,
-            costBasis: openCostBasis,
-            floorValue: openFloorValue,
-            net: totalUnrealized,
-          },
-          totalNet,
-          positions: realized,
-          openPositions: open.map((p) => ({
-            ...p,
-            currentFloor: floorMap.get(p.slug) ?? null,
-            unrealizedPnl:
-              floorMap.get(p.slug) != null ? floorMap.get(p.slug) - (p.buyPrice ?? 0) : null,
-          })),
-        },
-        null,
-        2,
-      ),
-    );
+    const out = {
+      address: args.address,
+      chain: args.chain,
+      eventsAnalyzed: events.length,
+      realized: {
+        count: realizedWithBasis.length,
+        totalIn,
+        totalOut,
+        net: totalRealized,
+        wins,
+        losses,
+        winRate,
+      },
+      unrealized: {
+        openPositions: open.length,
+        costBasis: openCostBasis,
+        floorValue: openFloorValue,
+        net: totalUnrealized,
+      },
+      totalNet,
+      positions: realized,
+      openPositions: open.map((p) => ({
+        ...p,
+        currentFloor: floorMap.get(p.slug) ?? null,
+        unrealizedPnl:
+          floorMap.get(p.slug) != null ? floorMap.get(p.slug) - (p.buyPrice ?? 0) : null,
+      })),
+    };
+    if (colBreakdown) out.byCollection = colBreakdown;
+    console.log(JSON.stringify(out, null, 2));
     return;
   }
 
@@ -405,6 +443,25 @@ async function main() {
     for (const p of topLosses) {
       const label = shortKey(p.key).padEnd(26);
       console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH)`);
+    }
+  }
+
+  if (colBreakdown && colBreakdown.length > 0) {
+    console.log();
+    console.log("BY COLLECTION:");
+    const colW = Math.min(26, Math.max(...colBreakdown.map((c) => c.slug.length)));
+    console.log(
+      `  ${"collection".padEnd(colW)}  ${"realized".padStart(10)}  ${"unrealized".padStart(10)}  ${"net".padStart(10)}  closed  open`,
+    );
+    console.log(`  ${"-".repeat(colW)}  ${"-".repeat(10)}  ${"-".repeat(10)}  ${"-".repeat(10)}  ------  ----`);
+    for (const c of colBreakdown) {
+      const unrealized = c.floorValue - c.costBasis;
+      const net = c.realizedPnl + unrealized;
+      const label = c.slug.slice(0, colW).padEnd(colW);
+      const r = fEth(c.closed > 0 ? c.realizedPnl : null, true).padStart(10);
+      const u = fEth(c.openCount > 0 ? unrealized : null, true).padStart(10);
+      const n = fEth(net, true).padStart(10);
+      console.log(`  ${label}  ${r}  ${u}  ${n}  ${String(c.closed).padStart(6)}  ${String(c.openCount).padStart(4)}`);
     }
   }
 

@@ -325,11 +325,13 @@ Top 2 losses:
 note: capped at --limit 100 events; increase for fuller history
 ```
 
-Flags: `--chain <name>` (default ethereum), `--limit N` (default 100, max 500), `--top N` (wins/losses shown, default 5), `--json`.
+Flags: `--chain <name>` (default ethereum), `--limit N` (default 100, max 500), `--top N` (wins/losses shown, default 5), `--by-collection` (per-collection P&L breakdown), `--json`.
+
+`--by-collection` adds a table showing realized P&L, unrealized P&L, net, and open/closed count per collection — useful for spotting which collections drive gains or losses across a mixed portfolio.
 
 Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
 
-JSON for agents: `node tools/wallet-pnl.mjs 0xd8... --json`
+JSON for agents: `node tools/wallet-pnl.mjs 0xd8... --by-collection --json`
 
 ### trending
 
