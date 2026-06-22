@@ -21,6 +21,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`trending`](tools/trending.mjs) | Top NFT collections by volume with 24h momentum — ranks the top N collections by 1d/7d/30d volume, shows floor price, sales count, and 24h-vs-avg momentum indicator (^^ / ^ / -> / v / vv). Answers "what's hot right now?" | shipped |
 | [`wallet-pnl`](tools/wallet-pnl.mjs) | Realized + unrealized P&L for a wallet — fetches all sale events, separates buys from sells, matches FIFO per token, and computes realized gain/loss. Fetches current floor for open positions to show unrealized P&L. Complements `wallet-holdings`. | shipped |
 | [`collection-search`](tools/collection-search.mjs) | Slug discovery — find OpenSea collection slugs by name keyword. Tries direct slug normalizations first, then scans top-volume collections for matches. The missing entry point: use this when you don't know the slug yet. | shipped |
+| [`snipe`](tools/snipe.mjs) | Rarity-enriched cheap listings — scans the cheapest N listings, fetches OpenSea rarity rank for each, dedupes per token, and flags rare tokens listed near floor. Filter by `--min-rank` or `--pct` to surface steals. Answers "is there a rare token slipping through at floor price?" | shipped |
 
 ### best-bids
 

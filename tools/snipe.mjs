@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// snipe.mjs — find rare NFTs listed near floor price (value opportunities).
+//
+// Fetches the cheapest N listings for a collection, enriches each with OpenSea's
+// rarity rank, and highlights tokens where a rare rank is priced close to floor.
+// The "steal score" = how underpriced a token is relative to its rarity tier.
+//
+// usage:
+//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--chain ethereum] [--json]
+//   node snipe.mjs normies
+//   node snipe.mjs pudgypenguins --limit 30 --min-rank 500
+//   node snipe.mjs normies --pct 10   # only top-10% rarity tokens
+//
+// Flags:
+//   --limit N       cheapest N listings to scan (default: 20, max: 50)
+//   --min-rank N    only show tokens with rarity rank <= N
+//   --pct N         only show tokens in top N% of supply by rarity (overrides --min-rank)
+//   --chain <name>  chain to query (default: ethereum)
+//   --json          machine-readable JSON output
+
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const BASE = "https://api.opensea.io/api/v2";
+
+function loadKey() {
+  try {
+    const k = execSync("security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w", {
+      encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+    if (k) return k;
+  } catch {}
+  if (process.env.OPENSEA_API_KEY) return process.env.OPENSEA_API_KEY;
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  const content = readFileSync(envPath, "utf8");
+  const match = content.match(/^OPENSEA_API_KEY=(.+)$/m);
+  if (!match) throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
+  return match[1].replace(/^["']|["']$/g, "").trim();
+}
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--chain ethereum] [--json]\n` +
+      `       snipe normies\n` +
+      `       snipe pudgypenguins --limit 30 --min-rank 500\n` +
+      `       snipe normies --pct 10\n`,
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  const args = { slug: null, limit: 20, minRank: null, pct: null, chain: "ethereum", json: false };
+  let i = 0;
+  while (i < argv.length) {
+    const a = argv[i];
+    if (a === "--json") { args.json = true; }
+    else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
+    else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
+    else if (a === "--min-rank") { args.minRank = parseInt(argv[++i], 10); }
+    else if (a === "--pct") { args.pct = parseFloat(argv[++i]); }
+    else if (a === "-h" || a === "--help") usage();
+    else if (!args.slug) { args.slug = a; }
+    else usage(`unexpected argument: ${a}`);
+    i++;
+  }
+  if (!args.slug) usage("need <slug>");
+  if (!Number.isFinite(args.limit) || args.limit < 1) usage("--limit must be a positive number");
+  if (args.limit > 50) args.limit = 50;
+  if (args.pct !== null && (args.pct <= 0 || args.pct > 100)) usage("--pct must be between 0 and 100");
+  return args;
+}
+
+async function get(url, key) {
+  const r = await fetch(url, { headers: { "X-API-Key": key, "Accept": "application/json" } });
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText} -- ${url}`);
+  return r.json();
+}
+
+async function fetchCollectionInfo(slug, key) {
+  const d = await get(`${BASE}/collections/${slug}`, key);
+  return { name: d.name, totalSupply: d.total_supply ?? null };
+}
+
+async function fetchFloor(slug, key) {
+  const d = await get(`${BASE}/collections/${slug}/stats`, key);
+  return d.total?.floor_price ?? null;
+}
+
+// Fetch cheapest listings sorted ascending; returns array of {tokenId, contract, priceEth}
+async function fetchCheapListings(slug, chain, limit, key) {
+  const pageSize = Math.min(limit, 50);
+  const d = await get(
+    `${BASE}/listings/collection/${slug}/best?limit=${pageSize}&chain=${chain}`,
+    key,
+  );
+  const listings = d.listings ?? [];
+  // Dedupe by tokenId — keep cheapest listing per token
+  const seen = new Map();
+  for (const l of listings) {
+    const priceWei = BigInt(l.price?.current?.value ?? "0");
+    const priceEth = Number(priceWei) / 1e18;
+    const tokenId = l.asset?.identifier
+      ?? l.protocol_data?.parameters?.offer?.[0]?.identifierOrCriteria
+      ?? "?";
+    const contract = l.asset?.contract
+      ?? l.protocol_data?.parameters?.offer?.[0]?.token
+      ?? null;
+    if (!seen.has(tokenId) || priceEth < seen.get(tokenId).priceEth) {
+      seen.set(tokenId, { tokenId, contract, priceEth });
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.priceEth - b.priceEth).slice(0, limit);
+}
+
+// Fetch rarity rank + metadata for a single token
+async function fetchRarity(contract, tokenId, chain, key) {
+  try {
+    const d = await get(`${BASE}/chain/${chain}/contract/${contract}/nfts/${tokenId}`, key);
+    const nft = d.nft ?? {};
+    return {
+      rank: nft.rarity?.rank ?? null,
+      name: nft.name || `#${tokenId}`,
+      osUrl: nft.opensea_url ?? `https://opensea.io/assets/${chain}/${contract}/${tokenId}`,
+    };
+  } catch {
+    return { rank: null, name: `#${tokenId}`, osUrl: null };
+  }
+}
+
+function fEth(n) {
+  return n != null ? n.toFixed(4) + " ETH" : "--";
+}
+
+function rarityLabel(rank, totalSupply) {
+  if (rank == null || !totalSupply) return "";
+  const pct = (rank / totalSupply) * 100;
+  if (pct <= 1)  return "top 1%  ***";
+  if (pct <= 5)  return "top 5%  **";
+  if (pct <= 10) return "top 10% *";
+  if (pct <= 20) return "top 20%";
+  return "";
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const key = loadKey();
+
+  if (!args.json) {
+    process.stderr.write(`snipe  *  ${args.slug}  *  fetching cheapest listings...\n`);
+  }
+
+  const [colInfo, floor, listings] = await Promise.all([
+    fetchCollectionInfo(args.slug, key),
+    fetchFloor(args.slug, key),
+    fetchCheapListings(args.slug, args.chain, args.limit, key),
+  ]);
+
+  const { name: colName, totalSupply } = colInfo;
+
+  // Compute effective minRank from --pct if provided
+  let minRank = args.minRank;
+  if (args.pct !== null && totalSupply) {
+    minRank = Math.ceil((args.pct / 100) * totalSupply);
+  }
+
+  if (!args.json) {
+    process.stderr.write(`snipe  *  ${args.slug}  *  enriching ${listings.length} listings with rarity...\n`);
+  }
+
+  // Fetch all rarity data in parallel
+  const rarities = await Promise.all(
+    listings.map((l) => fetchRarity(l.contract, l.tokenId, args.chain, key)),
+  );
+
+  const enriched = listings.map((l, i) => ({
+    ...l,
+    ...rarities[i],
+    vsFloor: floor ? ((l.priceEth - floor) / floor) * 100 : null,
+  }));
+
+  // Apply minRank filter
+  const filtered = minRank != null
+    ? enriched.filter((e) => e.rank != null && e.rank <= minRank)
+    : enriched;
+
+  if (args.json) {
+    process.stdout.write(
+      JSON.stringify({ slug: args.slug, floor, totalSupply, results: filtered }, null, 2) + "\n",
+    );
+    return;
+  }
+
+  // Human-readable output
+  const sep = "-".repeat(84);
+  console.log();
+  console.log(`snipe  *  ${colName ?? args.slug}  *  ${args.chain}`);
+  console.log(`floor: ${fEth(floor)}   supply: ${totalSupply ?? "?"}   scanned: ${listings.length} cheapest listings`);
+  if (minRank != null) {
+    const pctLabel = args.pct != null ? ` (top ${args.pct}%)` : "";
+    console.log(`filter: rarity rank <= ${minRank}${pctLabel}`);
+  }
+  console.log(sep);
+
+  if (filtered.length === 0) {
+    console.log(`(no listings match filter -- try a looser --min-rank or --pct)`);
+    console.log(sep);
+    return;
+  }
+
+  // Header
+  console.log(
+    "price".padEnd(13) +
+    "token".padEnd(18) +
+    "rank".padStart(6) +
+    "  " + "vs floor".padStart(9) +
+    "  " + "rarity".padEnd(14) +
+    "link",
+  );
+  console.log(sep);
+
+  for (const e of filtered) {
+    const price = fEth(e.priceEth).padEnd(13);
+    const name  = (e.name || `#${e.tokenId}`).slice(0, 17).padEnd(18);
+    const rank  = e.rank != null ? String(e.rank).padStart(6) : "     ?";
+    const diff  = e.vsFloor != null
+      ? ((e.vsFloor >= 0 ? "+" : "") + e.vsFloor.toFixed(1) + "%").padStart(9)
+      : "        -";
+    const label = rarityLabel(e.rank, totalSupply).padEnd(14);
+    const link  = e.osUrl ?? "";
+    console.log(`${price}${name}${rank}  ${diff}  ${label}${link}`);
+  }
+
+  console.log(sep);
+
+  // Highlight steals: top-10% rarity near floor
+  const steals = filtered
+    .filter((e) => e.rank != null && totalSupply && e.rank <= totalSupply * 0.1)
+    .sort((a, b) => a.priceEth - b.priceEth);
+
+  if (steals.length > 0) {
+    console.log(`\n*** potential steals (top 10% rarity near floor price):`);
+    for (const e of steals.slice(0, 3)) {
+      const pct = totalSupply ? ((e.rank / totalSupply) * 100).toFixed(1) : "?";
+      console.log(`  ${e.name || "#" + e.tokenId}  rank #${e.rank} (top ${pct}%)  @  ${fEth(e.priceEth)}`);
+      if (e.osUrl) console.log(`  ${e.osUrl}`);
+    }
+  }
+
+  console.log();
+}
+
+main().catch((err) => {
+  process.stderr.write(`error: ${err.message}\n`);
+  process.exit(1);
+});
