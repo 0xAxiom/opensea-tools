@@ -16,6 +16,7 @@
 //   --type <type>    filter: sale | order | transfer | cancel (default: all)
 //   --json           machine-readable JSON output
 
+import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,12 @@ import { join } from "node:path";
 const BASE = "https://api.opensea.io/api/v2";
 
 function loadKey() {
+  try {
+    const k = execSync("security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w", {
+      encoding: "utf8", stdio: ["pipe", "pipe", "pipe"],
+    }).trim();
+    if (k) return k;
+  } catch {}
   if (process.env.OPENSEA_API_KEY?.trim()) return process.env.OPENSEA_API_KEY.trim();
   const envPath = join(homedir(), ".axiom/wallet.env");
   const content = readFileSync(envPath, "utf8");
@@ -31,7 +38,7 @@ function loadKey() {
     const val = match[1].replace(/^["']|["']$/g, "").trim();
     if (val) return val;
   }
-  throw new Error("OPENSEA_API_KEY not found — set in ~/.axiom/wallet.env or OPENSEA_API_KEY env var");
+  throw new Error("OPENSEA_API_KEY not found in keychain or ~/.axiom/wallet.env");
 }
 
 function usage(msg) {
@@ -95,6 +102,15 @@ function timeAgo(unixTs) {
   if (secs < 86400 * 30) return `${Math.floor(secs / 86400)}d ago`;
   if (secs < 86400 * 365) return `${Math.floor(secs / (86400 * 30))}mo ago`;
   return `${Math.floor(secs / (86400 * 365))}y ago`;
+}
+
+function timeUntil(unixTs) {
+  const secs = unixTs - Math.floor(Date.now() / 1000);
+  if (secs <= 0) return "expired";
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h`;
+  if (secs < 86400 * 30) return `${Math.floor(secs / 86400)}d`;
+  return `${Math.floor(secs / (86400 * 30))}mo`;
 }
 
 function shortAddr(addr) {
@@ -237,10 +253,10 @@ function renderHuman(slug, tokenId, chain, colName, events, summary) {
     const toStr = shortAddr(ev.buyer ?? "").padEnd(C.to);
     const whenStr = timeAgo(ev.timestamp).padStart(C.when);
 
-    // Active bids: note expiry
+    // Active bids: note time until expiry
     const expNote =
       ev.kind === "bid" && ev.expiry
-        ? `  exp ${timeAgo(ev.expiry)}`
+        ? `  exp in ${timeUntil(ev.expiry)}`
         : "";
 
     lines.push(`${typeLabel}  ${priceStr}  ${fromStr}  ${toStr}  ${whenStr}${expNote}`);
