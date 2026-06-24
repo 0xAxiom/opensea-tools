@@ -1,0 +1,349 @@
+#!/usr/bin/env node
+// collection-activity.mjs -- full event timeline for any OpenSea collection.
+//
+// Shows all activity types in one unified view: sales, orders (listings +
+// offers), and transfers. Complements recent-sales (sales only) and
+// token-events (per-token) with a collection-level mixed feed.
+//
+// OpenSea event_type values: "sale" | "order" | "transfer"
+// Order sub-types (order_type): "listing" | "item_offer" | "collection_offer" | "trait_offer"
+//
+// usage:
+//   node collection-activity.mjs <slug> [options]
+//   node collection-activity.mjs normies
+//   node collection-activity.mjs pudgypenguins --type sale --limit 50
+//   node collection-activity.mjs normies --json
+//
+// Flags:
+//   --limit N            max events to fetch (default 40, max 200)
+//   --type <types>       comma-separated: sale|order|transfer (default: all)
+//                        or order sub-types: listing|item_offer|collection_offer|trait_offer
+//   --chain <name>       chain (default: ethereum)
+//   --json               machine-readable output
+
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const OS_BASE = "https://api.opensea.io/api/v2";
+
+// Top-level API event_type values
+const API_TYPES = ["sale", "order", "transfer"];
+// order_type sub-values (used for --type filter and display)
+const ORDER_SUB_TYPES = ["listing", "item_offer", "collection_offer", "trait_offer"];
+
+// -- auth ---------------------------------------------------------------------
+
+function loadKey() {
+  try {
+    const k = execSync(
+      "security find-generic-password -a axiom -s openclaw.OPENSEA_API_KEY -w",
+      { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
+    ).trim();
+    if (k) return k;
+  } catch {}
+  if (process.env.OPENSEA_API_KEY?.trim()) return process.env.OPENSEA_API_KEY.trim();
+  const envPath = join(homedir(), ".axiom/wallet.env");
+  try {
+    const raw = readFileSync(envPath, "utf8");
+    const m = raw.match(/^OPENSEA_API_KEY=(.+)$/m);
+    if (m) return m[1].replace(/^["']|["']$/g, "").trim();
+  } catch {}
+  throw new Error("OPENSEA_API_KEY not found -- set in keychain or ~/.axiom/wallet.env");
+}
+
+// -- args ---------------------------------------------------------------------
+
+function usage(msg) {
+  if (msg) process.stderr.write(`error: ${msg}\n\n`);
+  process.stderr.write(
+    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--json]\n" +
+      "       collection-activity normies\n" +
+      "       collection-activity pudgypenguins --type sale --limit 100 --json\n" +
+      "       collection-activity normies --type listing,item_offer\n\n" +
+      "  --type accepts top-level types (sale, order, transfer)\n" +
+      "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n",
+  );
+  process.exit(msg ? 1 : 0);
+}
+
+function parseArgs(argv) {
+  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") args.json = true;
+    else if (a === "-h" || a === "--help") usage();
+    else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
+    else if (a === "--limit" && argv[i + 1]) {
+      args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
+    } else if (a === "--type" && argv[i + 1]) {
+      const raw = argv[++i]
+        .split(",")
+        .map((t) => t.trim().toLowerCase());
+      // Validate: each token must be an api type or an order sub-type
+      const valid = [...API_TYPES, ...ORDER_SUB_TYPES];
+      const bad = raw.filter((t) => !valid.includes(t));
+      if (bad.length > 0) usage(`unknown type(s): ${bad.join(", ")} -- allowed: ${valid.join(", ")}`);
+      args.types = raw;
+    } else if (!args.slug) {
+      args.slug = a;
+    } else {
+      usage(`unexpected argument: ${a}`);
+    }
+  }
+  if (!args.slug) usage("slug required");
+  return args;
+}
+
+// Determine which OS API event_type param to pass (only one allowed per request)
+function apiEventTypeFilter(types) {
+  if (!types) return null;
+  // If filter contains any order sub-types, we need event_type=order
+  const hasOrderSub = types.some((t) => ORDER_SUB_TYPES.includes(t));
+  const hasApiType = types.some((t) => API_TYPES.includes(t));
+  if (!hasApiType && hasOrderSub) return "order";
+  // If only one api-level type requested, pass it
+  const apiOnly = types.filter((t) => API_TYPES.includes(t));
+  if (apiOnly.length === 1) return apiOnly[0];
+  return null; // mixed or multiple -> fetch all, filter client-side
+}
+
+// -- API ----------------------------------------------------------------------
+
+function weiToEth(wei, decimals = 18) {
+  if (!wei || wei === "0") return null;
+  return Number(BigInt(wei)) / 10 ** decimals;
+}
+
+async function osGet(path, apiKey) {
+  const r = await fetch(`${OS_BASE}${path}`, {
+    headers: { "X-API-Key": apiKey, Accept: "application/json" },
+  });
+  if (!r.ok) throw new Error(`OpenSea API ${r.status}: ${r.statusText} (${OS_BASE}${path})`);
+  return r.json();
+}
+
+async function fetchCollectionName(slug, apiKey) {
+  try {
+    const d = await osGet(`/collections/${encodeURIComponent(slug)}`, apiKey);
+    return d.name ?? slug;
+  } catch {
+    return slug;
+  }
+}
+
+// Normalise one raw OS event into a clean object
+function parseEvent(ev) {
+  const type = ev.event_type ?? "unknown";
+  const orderType = ev.order_type ?? null;
+  // Effective display type
+  const displayType = type === "order" && orderType ? orderType : type;
+
+  const ts = ev.event_timestamp ?? 0;
+  const tokenId = ev.nft?.identifier ?? null;
+  const tokenName = ev.nft?.name ?? (tokenId ? `#${tokenId}` : null);
+  const osUrl = ev.nft?.opensea_url ?? null;
+  const chain = ev.chain ?? "ethereum";
+
+  let price = null;
+  if (ev.payment) {
+    const { symbol, quantity, decimals } = ev.payment;
+    if (symbol === "ETH" || symbol === "WETH") {
+      price = weiToEth(quantity, parseInt(decimals ?? "18", 10));
+    }
+  }
+
+  let from = null;
+  let to = null;
+
+  switch (type) {
+    case "sale":
+      from = ev.seller ?? null;
+      to = ev.buyer ?? null;
+      break;
+    case "order":
+      from = ev.maker ?? null;
+      break;
+    case "transfer":
+      from = ev.from_address ?? null;
+      to = ev.to_address ?? null;
+      break;
+  }
+
+  return { type, orderType, displayType, ts, tokenId, tokenName, osUrl, chain, price, from, to };
+}
+
+// Determine if an event passes the user's --type filter
+function matchesFilter(ev, types) {
+  if (!types) return true;
+  for (const t of types) {
+    if (t === ev.type) return true;
+    if (t === ev.orderType) return true;
+  }
+  return false;
+}
+
+async function fetchActivity(slug, limit, types, apiKey) {
+  const events = [];
+  let cursor = null;
+  const perPage = Math.min(limit, 50);
+  const apiFilter = apiEventTypeFilter(types);
+
+  while (events.length < limit) {
+    const qs = new URLSearchParams({ limit: String(perPage) });
+    if (apiFilter) qs.set("event_type", apiFilter);
+    if (cursor) qs.set("next", cursor);
+
+    const data = await osGet(
+      `/events/collection/${encodeURIComponent(slug)}?${qs}`,
+      apiKey,
+    );
+
+    const raw = data.asset_events ?? [];
+    for (const ev of raw) {
+      if (events.length >= limit) break;
+      const parsed = parseEvent(ev);
+      if (matchesFilter(parsed, types)) {
+        events.push(parsed);
+      }
+    }
+
+    cursor = data.next ?? null;
+    if (!cursor || raw.length === 0) break;
+  }
+
+  return events;
+}
+
+// -- formatting ---------------------------------------------------------------
+
+function timeAgo(unixTs) {
+  const secs = Math.floor(Date.now() / 1000) - unixTs;
+  if (secs < 0) return "just now";
+  if (secs < 60) return `${secs}s ago`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+  if (secs < 86400 * 30) return `${Math.floor(secs / 86400)}d ago`;
+  return `${Math.floor(secs / (86400 * 30))}mo ago`;
+}
+
+function shortAddr(addr) {
+  if (!addr) return "--";
+  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+// Abbreviate display type for the narrow type column
+const TYPE_SHORT = {
+  sale: "sale",
+  listing: "list",
+  item_offer: "offer",
+  collection_offer: "col-offer",
+  trait_offer: "trt-offer",
+  transfer: "xfer",
+};
+
+function formatRow(ev) {
+  const typeStr = (TYPE_SHORT[ev.displayType] ?? ev.displayType).slice(0, 9).padEnd(9);
+  const token = (ev.tokenName ?? "(collection)").slice(0, 16).padEnd(16);
+  const price = ev.price != null
+    ? (ev.price.toFixed(4) + " ETH").padStart(12)
+    : "           --";
+  const actor = ev.type === "sale"
+    ? `${shortAddr(ev.from)} -> ${shortAddr(ev.to)}`
+    : (ev.from ? shortAddr(ev.from) : "--");
+  const when = timeAgo(ev.ts).padStart(8);
+  return `${typeStr}  ${token}  ${price}  ${actor.padEnd(26)}  ${when}`;
+}
+
+// -- main ---------------------------------------------------------------------
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const key = loadKey();
+
+  if (!args.json) {
+    const typeLabel = args.types ? args.types.join("+") : "all events";
+    process.stderr.write(
+      `collection-activity  *  ${args.slug}  *  ${typeLabel}  *  fetching...\n`,
+    );
+  }
+
+  const [colName, events] = await Promise.all([
+    fetchCollectionName(args.slug, key),
+    fetchActivity(args.slug, args.limit, args.types, key),
+  ]);
+
+  // -- JSON output -------------------------------------------------------------
+  if (args.json) {
+    const counts = {};
+    let totalVol = 0;
+    let saleCount = 0;
+    for (const ev of events) {
+      const k = ev.displayType;
+      counts[k] = (counts[k] ?? 0) + 1;
+      if (ev.type === "sale" && ev.price != null) {
+        totalVol += ev.price;
+        saleCount++;
+      }
+    }
+    process.stdout.write(
+      JSON.stringify({
+        slug: args.slug,
+        collection: colName,
+        eventCount: events.length,
+        typeCounts: counts,
+        saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
+        events,
+      }, null, 2) + "\n",
+    );
+    return;
+  }
+
+  // -- human output ------------------------------------------------------------
+  const SEP = "-".repeat(84);
+  console.log();
+  console.log(`collection-activity  *  ${colName}  *  ${args.chain}`);
+
+  const counts = {};
+  let totalVol = 0;
+  let saleCount = 0;
+  for (const ev of events) {
+    const k = ev.displayType;
+    counts[k] = (counts[k] ?? 0) + 1;
+    if (ev.type === "sale" && ev.price != null) {
+      totalVol += ev.price;
+      saleCount++;
+    }
+  }
+
+  const ORDER = ["sale", "listing", "item_offer", "collection_offer", "trait_offer", "transfer"];
+  const summaryParts = Object.entries(counts)
+    .sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))
+    .map(([t, n]) => `${t}:${n}`);
+  const volStr = saleCount > 0 ? `  *  sale vol: ${totalVol.toFixed(4)} ETH` : "";
+  console.log(`${events.length} events  *  ${summaryParts.join("  ")}${volStr}`);
+  console.log(SEP);
+  console.log(
+    "type".padEnd(11) +
+      "token".padEnd(18) +
+      "price".padStart(12) +
+      "  " +
+      "actor(s)".padEnd(26) +
+      "  " +
+      "when".padStart(8),
+  );
+  console.log(SEP);
+
+  for (const ev of events) {
+    console.log(formatRow(ev));
+  }
+
+  console.log(SEP);
+  console.log();
+}
+
+main().catch((err) => {
+  process.stderr.write(`error: ${err.message}\n`);
+  process.exit(1);
+});

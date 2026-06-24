@@ -22,6 +22,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`wallet-pnl`](tools/wallet-pnl.mjs) | Realized + unrealized P&L for a wallet — fetches all sale events, separates buys from sells, matches FIFO per token, and computes realized gain/loss. Fetches current floor for open positions to show unrealized P&L. Complements `wallet-holdings`. | shipped |
 | [`collection-search`](tools/collection-search.mjs) | Slug discovery — find OpenSea collection slugs by name keyword. Tries direct slug normalizations first, then scans top-volume collections for matches. The missing entry point: use this when you don't know the slug yet. | shipped |
 | [`snipe`](tools/snipe.mjs) | Rarity-enriched cheap listings — scans the cheapest N listings, fetches OpenSea rarity rank for each, dedupes per token, and flags rare tokens listed near floor. Filter by `--min-rank` or `--pct` to surface steals. Answers "is there a rare token slipping through at floor price?" | shipped |
+| [`collection-activity`](tools/collection-activity.mjs) | Full event timeline for a collection — sales, listings, offers (item/collection/trait), and transfers in one unified feed. Breakdowns by event sub-type, sale volume summary, and `--type` filter. Fills the gap between `recent-sales` (sales only) and `token-events` (per-token). Answers "what's actually happening in this collection right now?" | shipped |
 
 ### best-bids
 
@@ -392,6 +393,43 @@ collection-search  •  "bored ape"  •  looking up…
 Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100), `--json`.
 
 JSON for agents: `node tools/collection-search.mjs azuki --json`
+
+### collection-activity
+
+"What's actually happening in this collection right now?" — `recent-sales` shows sales only; `token-events` shows one token's history. `collection-activity` shows the full event mix: sales, listings, item offers, collection offers, trait offers, and transfers in one chronological feed.
+
+```
+$ node tools/collection-activity.mjs normies --limit 10
+collection-activity  *  normies  *  all events  *  fetching...
+
+collection-activity  *  NORMIES  *  ethereum
+10 events  *  listing:3  item_offer:1  collection_offer:4  trait_offer:2
+------------------------------------------------------------------------------------
+type       token                    price  actor(s)                        when
+------------------------------------------------------------------------------------
+trt-offer  (collection)        0.3200 ETH  0x1f1f...bd89                24s ago
+list       Normie #884         1.6700 ETH  0xa1a8...54d1                29s ago
+list       Normie #1203        0.3981 ETH  0x7777...bb12                50s ago
+col-offer  (collection)        0.3130 ETH  0xd93b...a04c                 1m ago
+sale       Normie #3250        0.3190 ETH  0x1388...055d -> 0x1c65...89dd   1h ago
+sale       Normie #693         0.3200 ETH  0x22e7...32b5 -> 0x1c65...89dd   1h ago
+------------------------------------------------------------------------------------
+```
+
+Filter to specific event types:
+
+```
+$ node tools/collection-activity.mjs normies --type sale --limit 20
+$ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer
+```
+
+Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--chain <name>`, `--json`.
+
+JSON output includes `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`.
+
+JSON for agents: `node tools/collection-activity.mjs pudgypenguins --type sale --limit 50 --json`
+
+Pairs with `listing-depth` (supply structure), `best-bids` (offer depth), and `recent-sales` (sales-only detail) for a complete market-activity picture.
 
 
 ## Auth
