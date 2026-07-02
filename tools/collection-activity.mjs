@@ -19,6 +19,8 @@
 //   --type <types>       comma-separated: sale|order|transfer (default: all)
 //                        or order sub-types: listing|item_offer|collection_offer|trait_offer
 //   --chain <name>       chain (default: ethereum)
+//   --min-eth N          only show priced events at or above N ETH
+//   --max-eth N          only show priced events at or below N ETH
 //   --json               machine-readable output
 
 import { execSync } from "node:child_process";
@@ -58,23 +60,32 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--json]\n" +
       "       collection-activity normies\n" +
-      "       collection-activity pudgypenguins --type sale --limit 100 --json\n" +
+      "       collection-activity pudgypenguins --type sale --min-eth 1 --limit 100 --json\n" +
       "       collection-activity normies --type listing,item_offer\n\n" +
       "  --type accepts top-level types (sale, order, transfer)\n" +
-      "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n",
+      "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n" +
+      "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n",
   );
   process.exit(msg ? 1 : 0);
 }
 
+function parseEthAmount(raw, flagName) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  return n;
+}
+
 function parseArgs(argv) {
-  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false };
+  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
+    else if (a === "--min-eth" && argv[i + 1]) args.minEth = parseEthAmount(argv[++i], "--min-eth");
+    else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
     else if (a === "--limit" && argv[i + 1]) {
       args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
     } else if (a === "--type" && argv[i + 1]) {
@@ -93,6 +104,9 @@ function parseArgs(argv) {
     }
   }
   if (!args.slug) usage("slug required");
+  if (args.minEth != null && args.maxEth != null && args.minEth > args.maxEth) {
+    usage("--min-eth cannot be greater than --max-eth");
+  }
   return args;
 }
 
@@ -175,7 +189,12 @@ function parseEvent(ev) {
 }
 
 // Determine if an event passes the user's --type filter
-function matchesFilter(ev, types) {
+function matchesFilter(ev, types, priceFilter = {}) {
+  if (priceFilter.minEth != null || priceFilter.maxEth != null) {
+    if (ev.price == null) return false;
+    if (priceFilter.minEth != null && ev.price < priceFilter.minEth) return false;
+    if (priceFilter.maxEth != null && ev.price > priceFilter.maxEth) return false;
+  }
   if (!types) return true;
   for (const t of types) {
     if (t === ev.type) return true;
@@ -184,7 +203,7 @@ function matchesFilter(ev, types) {
   return false;
 }
 
-async function fetchActivity(slug, limit, types, apiKey) {
+async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}) {
   const events = [];
   let cursor = null;
   const perPage = Math.min(limit, 50);
@@ -204,7 +223,7 @@ async function fetchActivity(slug, limit, types, apiKey) {
     for (const ev of raw) {
       if (events.length >= limit) break;
       const parsed = parseEvent(ev);
-      if (matchesFilter(parsed, types)) {
+      if (matchesFilter(parsed, types, priceFilter)) {
         events.push(parsed);
       }
     }
@@ -269,9 +288,10 @@ async function main() {
     );
   }
 
+  const priceFilter = { minEth: args.minEth, maxEth: args.maxEth };
   const [colName, events] = await Promise.all([
     fetchCollectionName(args.slug, key),
-    fetchActivity(args.slug, args.limit, args.types, key),
+    fetchActivity(args.slug, args.limit, args.types, key, priceFilter),
   ]);
 
   // -- JSON output -------------------------------------------------------------
@@ -291,6 +311,11 @@ async function main() {
       JSON.stringify({
         slug: args.slug,
         collection: colName,
+        filters: {
+          types: args.types,
+          minEth: args.minEth,
+          maxEth: args.maxEth,
+        },
         eventCount: events.length,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,

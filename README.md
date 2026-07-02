@@ -423,7 +423,7 @@ $ node tools/collection-activity.mjs normies --type sale --limit 20
 $ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer
 ```
 
-Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--chain <name>`, `--json`.
+Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
 
 JSON output includes `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`.
 
