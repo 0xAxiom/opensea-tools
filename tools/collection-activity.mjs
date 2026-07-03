@@ -11,7 +11,7 @@
 // usage:
 //   node collection-activity.mjs <slug> [options]
 //   node collection-activity.mjs normies
-//   node collection-activity.mjs pudgypenguins --type sale --limit 50
+//   node collection-activity.mjs pudgypenguins --type sale --since 6h --limit 50
 //   node collection-activity.mjs normies --json
 //
 // Flags:
@@ -21,6 +21,7 @@
 //   --chain <name>       chain (default: ethereum)
 //   --min-eth N          only show priced events at or above N ETH
 //   --max-eth N          only show priced events at or below N ETH
+//   --since <window>     only show events newer than a relative window (e.g. 30m, 6h, 2d)
 //   --json               machine-readable output
 
 import { execSync } from "node:child_process";
@@ -60,13 +61,14 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--json]\n" +
       "       collection-activity normies\n" +
-      "       collection-activity pudgypenguins --type sale --min-eth 1 --limit 100 --json\n" +
+      "       collection-activity pudgypenguins --type sale --since 24h --min-eth 1 --limit 100 --json\n" +
       "       collection-activity normies --type listing,item_offer\n\n" +
       "  --type accepts top-level types (sale, order, transfer)\n" +
       "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n" +
-      "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n",
+      "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
+      "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
   process.exit(msg ? 1 : 0);
 }
@@ -77,8 +79,23 @@ function parseEthAmount(raw, flagName) {
   return n;
 }
 
+function parseSinceWindow(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  const match = value.match(/^(\d+(?:\.\d+)?)([smhd])$/);
+  if (!match) usage("--since must be a relative window like 30m, 6h, or 2d");
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) usage("--since must be greater than zero");
+  const unitSeconds = { s: 1, m: 60, h: 3600, d: 86400 }[match[2]];
+  const seconds = Math.floor(amount * unitSeconds);
+  return {
+    label: value,
+    seconds,
+    afterTs: Math.floor(Date.now() / 1000) - seconds,
+  };
+}
+
 function parseArgs(argv) {
-  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null };
+  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null, since: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
@@ -86,6 +103,7 @@ function parseArgs(argv) {
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
     else if (a === "--min-eth" && argv[i + 1]) args.minEth = parseEthAmount(argv[++i], "--min-eth");
     else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
+    else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
     else if (a === "--limit" && argv[i + 1]) {
       args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
     } else if (a === "--type" && argv[i + 1]) {
@@ -190,6 +208,7 @@ function parseEvent(ev) {
 
 // Determine if an event passes the user's --type filter
 function matchesFilter(ev, types, priceFilter = {}) {
+  if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return false;
   if (priceFilter.minEth != null || priceFilter.maxEth != null) {
     if (ev.price == null) return false;
     if (priceFilter.minEth != null && ev.price < priceFilter.minEth) return false;
@@ -220,16 +239,21 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}) {
     );
 
     const raw = data.asset_events ?? [];
+    let reachedSinceBoundary = false;
     for (const ev of raw) {
       if (events.length >= limit) break;
       const parsed = parseEvent(ev);
+      if (priceFilter.afterTs != null && parsed.ts < priceFilter.afterTs) {
+        reachedSinceBoundary = true;
+        continue;
+      }
       if (matchesFilter(parsed, types, priceFilter)) {
         events.push(parsed);
       }
     }
 
     cursor = data.next ?? null;
-    if (!cursor || raw.length === 0) break;
+    if (!cursor || raw.length === 0 || reachedSinceBoundary) break;
   }
 
   return events;
@@ -288,7 +312,7 @@ async function main() {
     );
   }
 
-  const priceFilter = { minEth: args.minEth, maxEth: args.maxEth };
+  const priceFilter = { minEth: args.minEth, maxEth: args.maxEth, afterTs: args.since?.afterTs ?? null };
   const [colName, events] = await Promise.all([
     fetchCollectionName(args.slug, key),
     fetchActivity(args.slug, args.limit, args.types, key, priceFilter),
@@ -315,6 +339,8 @@ async function main() {
           types: args.types,
           minEth: args.minEth,
           maxEth: args.maxEth,
+          since: args.since?.label ?? null,
+          afterTs: args.since?.afterTs ?? null,
         },
         eventCount: events.length,
         typeCounts: counts,

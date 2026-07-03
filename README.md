@@ -419,11 +419,11 @@ sale       Normie #693         0.3200 ETH  0x22e7...32b5 -> 0x1c65...89dd   1h a
 Filter to specific event types:
 
 ```
-$ node tools/collection-activity.mjs normies --type sale --limit 20
-$ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer
+$ node tools/collection-activity.mjs normies --type sale --since 24h --limit 20
+$ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer --since 6h
 ```
 
-Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
 
 JSON output includes `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`.
 
