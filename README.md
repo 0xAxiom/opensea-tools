@@ -423,9 +423,9 @@ $ node tools/collection-activity.mjs normies --type sale --since 24h --limit 20
 $ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer --since 6h
 ```
 
-Flags: `--limit N` (default 40, max 200), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 40, max 200), `--pages N` (default 5, max 20; cap API pages after client-side filters), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
 
-JSON output includes `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`.
+JSON output includes `pagesScanned`, `stoppedByPageLimit`, `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`.
 
 JSON for agents: `node tools/collection-activity.mjs pudgypenguins --type sale --limit 50 --json`
 

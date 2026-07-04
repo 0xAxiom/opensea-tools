@@ -16,6 +16,7 @@
 //
 // Flags:
 //   --limit N            max events to fetch (default 40, max 200)
+//   --pages N            max API pages to scan after client-side filters (default 5, max 20)
 //   --type <types>       comma-separated: sale|order|transfer (default: all)
 //                        or order sub-types: listing|item_offer|collection_offer|trait_offer
 //   --chain <name>       chain (default: ethereum)
@@ -61,12 +62,13 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--json]\n" +
       "       collection-activity normies\n" +
       "       collection-activity pudgypenguins --type sale --since 24h --min-eth 1 --limit 100 --json\n" +
       "       collection-activity normies --type listing,item_offer\n\n" +
       "  --type accepts top-level types (sale, order, transfer)\n" +
       "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n" +
+      "  --pages caps API pagination after filters; raise it for sparse filters\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
       "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
@@ -77,6 +79,12 @@ function parseEthAmount(raw, flagName) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
   return n;
+}
+
+function parsePositiveInt(raw, flagName, max) {
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  return Math.min(max, n);
 }
 
 function parseSinceWindow(raw) {
@@ -95,7 +103,7 @@ function parseSinceWindow(raw) {
 }
 
 function parseArgs(argv) {
-  const args = { slug: null, limit: 40, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null, since: null };
+  const args = { slug: null, limit: 40, pages: 5, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null, since: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
@@ -105,7 +113,9 @@ function parseArgs(argv) {
     else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
     else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
     else if (a === "--limit" && argv[i + 1]) {
-      args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
+      args.limit = parsePositiveInt(argv[++i], "--limit", 200);
+    } else if (a === "--pages" && argv[i + 1]) {
+      args.pages = parsePositiveInt(argv[++i], "--pages", 20);
     } else if (a === "--type" && argv[i + 1]) {
       const raw = argv[++i]
         .split(",")
@@ -222,13 +232,15 @@ function matchesFilter(ev, types, priceFilter = {}) {
   return false;
 }
 
-async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}) {
+async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5) {
   const events = [];
   let cursor = null;
   const perPage = Math.min(limit, 50);
   const apiFilter = apiEventTypeFilter(types);
+  let pagesScanned = 0;
+  let stoppedByPageLimit = false;
 
-  while (events.length < limit) {
+  while (events.length < limit && pagesScanned < maxPages) {
     const qs = new URLSearchParams({ limit: String(perPage) });
     if (apiFilter) qs.set("event_type", apiFilter);
     if (cursor) qs.set("next", cursor);
@@ -239,6 +251,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}) {
     );
 
     const raw = data.asset_events ?? [];
+    pagesScanned++;
     let reachedSinceBoundary = false;
     for (const ev of raw) {
       if (events.length >= limit) break;
@@ -256,7 +269,11 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}) {
     if (!cursor || raw.length === 0 || reachedSinceBoundary) break;
   }
 
-  return events;
+  if (cursor && events.length < limit && pagesScanned >= maxPages) {
+    stoppedByPageLimit = true;
+  }
+
+  return { events, pagesScanned, stoppedByPageLimit };
 }
 
 // -- formatting ---------------------------------------------------------------
@@ -313,10 +330,11 @@ async function main() {
   }
 
   const priceFilter = { minEth: args.minEth, maxEth: args.maxEth, afterTs: args.since?.afterTs ?? null };
-  const [colName, events] = await Promise.all([
+  const [colName, activity] = await Promise.all([
     fetchCollectionName(args.slug, key),
-    fetchActivity(args.slug, args.limit, args.types, key, priceFilter),
+    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages),
   ]);
+  const { events, pagesScanned, stoppedByPageLimit } = activity;
 
   // -- JSON output -------------------------------------------------------------
   if (args.json) {
@@ -341,8 +359,11 @@ async function main() {
           maxEth: args.maxEth,
           since: args.since?.label ?? null,
           afterTs: args.since?.afterTs ?? null,
+          pages: args.pages,
         },
         eventCount: events.length,
+        pagesScanned,
+        stoppedByPageLimit,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
         events,
@@ -373,7 +394,9 @@ async function main() {
     .sort(([a], [b]) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99))
     .map(([t, n]) => `${t}:${n}`);
   const volStr = saleCount > 0 ? `  *  sale vol: ${totalVol.toFixed(4)} ETH` : "";
-  console.log(`${events.length} events  *  ${summaryParts.join("  ")}${volStr}`);
+  const pageStr = `  *  pages: ${pagesScanned}/${args.pages}`;
+  const capStr = stoppedByPageLimit ? "  *  page cap hit (raise --pages for sparse filters)" : "";
+  console.log(`${events.length} events${pageStr}  *  ${summaryParts.join("  ")}${volStr}${capStr}`);
   console.log(SEP);
   console.log(
     "type".padEnd(11) +
