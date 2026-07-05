@@ -23,6 +23,7 @@
 //   --min-eth N          only show priced events at or above N ETH
 //   --max-eth N          only show priced events at or below N ETH
 //   --since <window>     only show events newer than a relative window (e.g. 30m, 6h, 2d)
+//   --cursor <token>     resume from a prior JSON nextCursor/page cap
 //   --json               machine-readable output
 
 import { execSync } from "node:child_process";
@@ -62,13 +63,14 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--cursor TOKEN] [--json]\n" +
       "       collection-activity normies\n" +
       "       collection-activity pudgypenguins --type sale --since 24h --min-eth 1 --limit 100 --json\n" +
       "       collection-activity normies --type listing,item_offer\n\n" +
       "  --type accepts top-level types (sale, order, transfer)\n" +
       "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n" +
       "  --pages caps API pagination after filters; raise it for sparse filters\n" +
+      "  --cursor resumes from JSON nextCursor when a filtered scan hits its page cap\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
       "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
@@ -103,12 +105,24 @@ function parseSinceWindow(raw) {
 }
 
 function parseArgs(argv) {
-  const args = { slug: null, limit: 40, pages: 5, types: null, chain: "ethereum", json: false, minEth: null, maxEth: null, since: null };
+  const args = {
+    slug: null,
+    limit: 40,
+    pages: 5,
+    types: null,
+    chain: "ethereum",
+    json: false,
+    minEth: null,
+    maxEth: null,
+    since: null,
+    cursor: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
+    else if (a === "--cursor" && argv[i + 1]) args.cursor = argv[++i];
     else if (a === "--min-eth" && argv[i + 1]) args.minEth = parseEthAmount(argv[++i], "--min-eth");
     else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
     else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
@@ -232,9 +246,9 @@ function matchesFilter(ev, types, priceFilter = {}) {
   return false;
 }
 
-async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5) {
+async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null) {
   const events = [];
-  let cursor = null;
+  let cursor = startCursor;
   const perPage = Math.min(limit, 50);
   const apiFilter = apiEventTypeFilter(types);
   let pagesScanned = 0;
@@ -273,7 +287,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     stoppedByPageLimit = true;
   }
 
-  return { events, pagesScanned, stoppedByPageLimit };
+  return { events, pagesScanned, stoppedByPageLimit, nextCursor: cursor };
 }
 
 // -- formatting ---------------------------------------------------------------
@@ -332,9 +346,9 @@ async function main() {
   const priceFilter = { minEth: args.minEth, maxEth: args.maxEth, afterTs: args.since?.afterTs ?? null };
   const [colName, activity] = await Promise.all([
     fetchCollectionName(args.slug, key),
-    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages),
+    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor),
   ]);
-  const { events, pagesScanned, stoppedByPageLimit } = activity;
+  const { events, pagesScanned, stoppedByPageLimit, nextCursor } = activity;
 
   // -- JSON output -------------------------------------------------------------
   if (args.json) {
@@ -359,11 +373,13 @@ async function main() {
           maxEth: args.maxEth,
           since: args.since?.label ?? null,
           afterTs: args.since?.afterTs ?? null,
+          cursor: args.cursor,
           pages: args.pages,
         },
         eventCount: events.length,
         pagesScanned,
         stoppedByPageLimit,
+        nextCursor,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
         events,
@@ -395,7 +411,7 @@ async function main() {
     .map(([t, n]) => `${t}:${n}`);
   const volStr = saleCount > 0 ? `  *  sale vol: ${totalVol.toFixed(4)} ETH` : "";
   const pageStr = `  *  pages: ${pagesScanned}/${args.pages}`;
-  const capStr = stoppedByPageLimit ? "  *  page cap hit (raise --pages for sparse filters)" : "";
+  const capStr = stoppedByPageLimit ? "  *  page cap hit (use JSON nextCursor with --cursor, or raise --pages)" : "";
   console.log(`${events.length} events${pageStr}  *  ${summaryParts.join("  ")}${volStr}${capStr}`);
   console.log(SEP);
   console.log(
