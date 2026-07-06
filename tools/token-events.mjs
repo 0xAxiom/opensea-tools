@@ -14,6 +14,7 @@
 //   --chain <name>   chain to query (default: ethereum; also base, polygon)
 //   --limit N        max events to fetch (default 30, max 150)
 //   --type <type>    filter: sale | order | transfer | cancel (default: all)
+//   --cursor <token> resume from a prior JSON nextCursor
 //   --json           machine-readable JSON output
 
 import { execSync } from "node:child_process";
@@ -44,15 +45,24 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--json]\n` +
+    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--cursor TOKEN] [--json]\n` +
       `       token-events normies 1234\n` +
-      `       token-events pudgypenguins 8348 --limit 50 --json\n`,
+      `       token-events pudgypenguins 8348 --limit 50 --json\n` +
+      `       token-events normies 1234 --cursor <nextCursor> --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
-  const args = { slug: null, tokenId: null, chain: "ethereum", limit: 30, type: null, json: false };
+  const args = {
+    slug: null,
+    tokenId: null,
+    chain: "ethereum",
+    limit: 30,
+    type: null,
+    cursor: null,
+    json: false,
+  };
   let i = 0;
   while (i < argv.length) {
     const a = argv[i];
@@ -60,6 +70,7 @@ function parseArgs(argv) {
     else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
     else if (a === "--limit") { args.limit = Math.min(150, Math.max(1, parseInt(argv[++i] ?? "30", 10))); }
     else if (a === "--type") { args.type = argv[++i]; }
+    else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
     else if (!args.tokenId) { args.tokenId = a; }
@@ -127,11 +138,12 @@ async function fetchContractAddress(slug, chain, apiKey) {
   return { contract, colName: col.name ?? slug };
 }
 
-async function fetchEvents(contract, tokenId, chain, apiKey, limit, eventType) {
+async function fetchEvents(contract, tokenId, chain, apiKey, limit, eventType, startCursor = null) {
   const pageSize = Math.min(limit, 50);
   const params = { limit: pageSize, ...(eventType ? { event_type: eventType } : {}) };
   let events = [];
-  let cursor = null;
+  let cursor = startCursor;
+  let pagesFetched = 0;
 
   while (events.length < limit) {
     const queryParams = { ...params, ...(cursor ? { next: cursor } : {}) };
@@ -141,12 +153,13 @@ async function fetchEvents(contract, tokenId, chain, apiKey, limit, eventType) {
       queryParams,
     );
     const batch = data.asset_events ?? [];
+    pagesFetched++;
     events = events.concat(batch);
     cursor = data.next ?? null;
     if (!cursor || batch.length === 0) break;
   }
 
-  return events.slice(0, limit);
+  return { events: events.slice(0, limit), nextCursor: cursor, pagesFetched };
 }
 
 function classifyEvent(ev) {
@@ -215,7 +228,7 @@ function buildSummary(normalized) {
   return { sales, lastSale, totalSales, totalVol, highSale, currentOwner };
 }
 
-function renderHuman(slug, tokenId, chain, colName, events, summary) {
+function renderHuman(slug, tokenId, chain, colName, events, summary, pageInfo = {}) {
   const lines = [];
   lines.push(`token-events  •  ${colName} #${tokenId}  •  ${chain}`);
   lines.push(`─────────────────────────────────────────────────────────────────`);
@@ -233,7 +246,10 @@ function renderHuman(slug, tokenId, chain, colName, events, summary) {
   if (summary.currentOwner) {
     lines.push(`current owner: ${shortAddr(summary.currentOwner)}`);
   }
-  lines.push(`events shown:  ${events.length}`);
+  lines.push(`events shown:  ${events.length}${pageInfo.pagesFetched ? `  •  pages: ${pageInfo.pagesFetched}` : ""}`);
+  if (pageInfo.nextCursor) {
+    lines.push(`next page:     available in JSON as nextCursor (resume with --cursor)`);
+  }
   lines.push(`─────────────────────────────────────────────────────────────────`);
 
   const C = { type: 9, price: 12, from: 14, to: 14, when: 10 };
@@ -275,9 +291,10 @@ async function main() {
   process.stderr.write(`token-events  •  ${args.slug} #${args.tokenId}  •  fetching…\n`);
 
   const { contract, colName } = await fetchContractAddress(args.slug, args.chain, apiKey);
-  const rawEvents = await fetchEvents(
-    contract, args.tokenId, args.chain, apiKey, args.limit, args.type,
+  const page = await fetchEvents(
+    contract, args.tokenId, args.chain, apiKey, args.limit, args.type, args.cursor,
   );
+  const rawEvents = page.events;
   const normalized = rawEvents.map(normalizeEvent);
   const summary = buildSummary(normalized);
 
@@ -290,6 +307,13 @@ async function main() {
           chain: args.chain,
           colName,
           contract,
+          filters: {
+            type: args.type,
+            cursor: args.cursor,
+            limit: args.limit,
+          },
+          pagesFetched: page.pagesFetched,
+          nextCursor: page.nextCursor,
           summary: {
             totalSales: summary.totalSales,
             totalVolEth: summary.totalVol,
@@ -315,7 +339,7 @@ async function main() {
     );
   } else {
     process.stdout.write(
-      renderHuman(args.slug, args.tokenId, args.chain, colName, normalized, summary) + "\n",
+      renderHuman(args.slug, args.tokenId, args.chain, colName, normalized, summary, page) + "\n",
     );
   }
 }

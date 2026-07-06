@@ -57,6 +57,22 @@ Flags: `--limit N` (default 20, max 100), `--json`.
 
 JSON for agents: `node tools/best-bids.mjs pudgypenguins --json`
 
+### token-events
+
+"What has this NFT actually done?" — `token-events` fetches a single token's event history: sales, listings, bids, transfers, and cancellations. Use it after `rarity-rank` when the question is whether the current ask is justified by real market history.
+
+```
+$ node tools/token-events.mjs normies 1234 --limit 10
+```
+
+Flags: `--chain <name>` (default ethereum), `--limit N` (default 30, max 150), `--type sale|order|transfer|cancel`, `--cursor TOKEN`, `--json`.
+
+JSON includes `nextCursor`; resume older history with:
+
+```
+$ node tools/token-events.mjs normies 1234 --limit 50 --cursor "$NEXT_CURSOR" --json
+```
+
 ### recent-sales
 
 "What has actually sold in this collection today?" — floor price is a snapshot, but trade flow is the real signal. `recent-sales` fetches the last N sale events and surfaces price, seller, buyer, and time-ago for each, plus summary stats (total volume, avg, median, high/low).
