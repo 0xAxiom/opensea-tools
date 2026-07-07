@@ -95,13 +95,14 @@ token          price  seller        buyer             when
 ──────────────────────────────────────────────────────────────────────────
 ```
 
-Flags: `--limit N` (default 20), `--pages N` (max API pages to fetch, default 5), `--json`.
+Flags: `--limit N` (default 20), `--pages N` (max API pages to fetch, default 5), `--cursor TOKEN` (resume from JSON `nextCursor`), `--json`.
 
-ETH and WETH sales are treated identically in stats (same economic value, different routing).
+ETH and WETH sales are treated identically in stats (same economic value, different routing). JSON includes `pagesScanned`, `stoppedByPageLimit`, and `nextCursor` so sparse or deep history scans can resume without repeating earlier pages.
 
 JSON for agents:
 ```
 $ node tools/recent-sales.mjs pudgypenguins --limit 50 --json
+$ node tools/recent-sales.mjs pudgypenguins --limit 50 --cursor "$NEXT_CURSOR" --json
 ```
 
 ### holder-overlap

@@ -5,7 +5,7 @@
 // Complements collection-stats (static snapshot) with real transaction data.
 //
 // usage:
-//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--json]
+//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--json]
 //   node recent-sales.mjs normies
 //   node recent-sales.mjs pudgypenguins --limit 50 --json
 
@@ -36,9 +36,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: recent-sales <slug> [--limit N] [--pages N] [--json]\n` +
+    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--json]\n` +
       `       recent-sales normies\n` +
-      `       recent-sales pudgypenguins --limit 50\n`,
+      `       recent-sales pudgypenguins --limit 50\n` +
+      `       recent-sales normies --cursor <nextCursor> --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -47,6 +48,7 @@ function parseArgs(argv) {
   let slug = null;
   let limit = 20;
   let maxPages = 5;
+  let cursor = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -60,13 +62,16 @@ function parseArgs(argv) {
       const n = parseInt(argv[++i], 10);
       if (isNaN(n) || n < 1) usage("--pages must be a positive integer");
       maxPages = n;
+    } else if (a === "--cursor") {
+      cursor = argv[++i];
+      if (!cursor) usage("--cursor requires a token");
     } else if (a === "-h" || a === "--help") usage();
     else if (!slug) slug = a;
     else usage(`unexpected argument: ${a}`);
   }
 
   if (!slug) usage("collection slug required");
-  return { slug, limit, maxPages, json };
+  return { slug, limit, maxPages, cursor, json };
 }
 
 async function osGet(path, apiKey) {
@@ -107,9 +112,9 @@ function fmt(n, dec = 4) {
   return n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
 
-async function fetchSales(slug, limit, maxPages, apiKey) {
+async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null) {
   const sales = [];
-  let cursor = null;
+  let cursor = startCursor;
   let pages = 0;
 
   const perPage = Math.min(limit, 50); // OS API max per page is 50
@@ -153,7 +158,12 @@ async function fetchSales(slug, limit, maxPages, apiKey) {
     if (!cursor) break;
   }
 
-  return sales;
+  return {
+    sales,
+    pagesScanned: pages,
+    nextCursor: cursor,
+    stoppedByPageLimit: Boolean(cursor && sales.length < limit && pages >= maxPages),
+  };
 }
 
 async function resolveCollectionName(slug, apiKey) {
@@ -166,7 +176,7 @@ async function resolveCollectionName(slug, apiKey) {
 }
 
 async function run() {
-  const { slug, limit, maxPages, json } = parseArgs(process.argv.slice(2));
+  const { slug, limit, maxPages, cursor, json } = parseArgs(process.argv.slice(2));
 
   const apiKey = loadKey();
 
@@ -174,14 +184,24 @@ async function run() {
     process.stdout.write(`recent-sales  •  ${slug}  •  fetching…\n`);
   }
 
-  const [name, sales] = await Promise.all([
+  const [name, page] = await Promise.all([
     resolveCollectionName(slug, apiKey),
-    fetchSales(slug, limit, maxPages, apiKey),
+    fetchSales(slug, limit, maxPages, apiKey, cursor),
   ]);
+  const { sales, pagesScanned, nextCursor, stoppedByPageLimit } = page;
 
   if (sales.length === 0) {
     if (json) {
-      process.stdout.write(JSON.stringify({ collection: slug, name, sales: [] }, null, 2) + "\n");
+      process.stdout.write(JSON.stringify({
+        collection: slug,
+        name,
+        filters: { limit, pages: maxPages, cursor },
+        salesFetched: 0,
+        pagesScanned,
+        nextCursor,
+        stoppedByPageLimit,
+        sales: [],
+      }, null, 2) + "\n");
     } else {
       process.stdout.write(`recent-sales  •  no recent sales found for ${slug}\n`);
     }
@@ -209,7 +229,11 @@ async function run() {
         {
           collection: slug,
           name,
+          filters: { limit, pages: maxPages, cursor },
           salesFetched: sales.length,
+          pagesScanned,
+          nextCursor,
+          stoppedByPageLimit,
           ethStats:
             ethSales.length > 0
               ? { totalVol, avgPrice, medianPrice: median, high, low, count: ethSales.length }
@@ -245,6 +269,10 @@ async function run() {
         `median ${fmt(median, 4)} ETH  •  ` +
         `range ${fmt(low, 4)}–${fmt(high, 4)} ETH\n`,
     );
+    process.stdout.write(`${SEP}\n`);
+  }
+  if (nextCursor) {
+    process.stdout.write(`resume: next page available in JSON as nextCursor (use --cursor)\n`);
     process.stdout.write(`${SEP}\n`);
   }
 
