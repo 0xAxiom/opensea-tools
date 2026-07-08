@@ -301,11 +301,12 @@ price range (ETH)           count   pct   distribution         cum
 ─────────────────────────────────────────────────────────────────
 ```
 
-Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--chain <name>`, `--json`.
+Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--cursor TOKEN`, `--chain <name>`, `--json`.
 
-JSON for agents (per-band loEth/hiEth/count array):
+JSON for agents (per-band loEth/hiEth/count array) includes `nextCursor`; resume deeper listing-book scans without repeating earlier pages:
 ```
 $ node tools/listing-depth.mjs pudgypenguins --bands 8 --json
+$ node tools/listing-depth.mjs pudgypenguins --bands 8 --cursor "$NEXT_CURSOR" --json
 ```
 
 Pairs with `sweep-quote` (cost to sweep N tokens) and `best-bids` (sell-side depth) for a

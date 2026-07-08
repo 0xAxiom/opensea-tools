@@ -9,7 +9,7 @@
 // usage:
 //   node listing-depth.mjs <slug>
 //   node listing-depth.mjs <slug> --bands 5 --chain base
-//   node listing-depth.mjs <slug> --json
+//   node listing-depth.mjs <slug> --cursor <nextCursor> --json
 //   node listing-depth.mjs pudgypenguins --bands 8
 
 import { execSync } from "node:child_process";
@@ -48,9 +48,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: listing-depth <slug> [--bands N] [--pages N] [--chain <name>] [--json]\n` +
+    `usage: listing-depth <slug> [--bands N] [--pages N] [--cursor TOKEN] [--chain <name>] [--json]\n` +
       `       listing-depth normies\n` +
       `       listing-depth pudgypenguins --bands 8 --json\n` +
+      `       listing-depth normies --cursor <nextCursor> --json\n` +
       `       listing-depth some-base-nft --chain base\n` +
       `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
   );
@@ -61,6 +62,7 @@ function parseArgs(argv) {
   let slug = null;
   let bands = 10;
   let maxPages = 20;
+  let cursor = null;
   let chain = "ethereum";
   let json = false;
   for (let i = 0; i < argv.length; i++) {
@@ -68,6 +70,7 @@ function parseArgs(argv) {
     if (a === "--json") json = true;
     else if (a === "--bands") bands = parseInt(argv[++i], 10);
     else if (a === "--pages") maxPages = parseInt(argv[++i], 10);
+    else if (a === "--cursor") cursor = argv[++i] ?? null;
     else if (a === "--chain") chain = argv[++i]?.toLowerCase();
     else if (a === "-h" || a === "--help") usage();
     else if (slug === null) slug = a;
@@ -76,8 +79,9 @@ function parseArgs(argv) {
   if (!slug) usage("need <slug>");
   if (!Number.isFinite(bands) || bands < 1 || bands > 50) usage("--bands must be 1-50");
   if (!Number.isFinite(maxPages) || maxPages < 1) usage("--pages must be >= 1");
+  if (cursor === "") usage("--cursor requires a token");
   if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
-  return { slug, bands, maxPages, chain, json };
+  return { slug, bands, maxPages, cursor, chain, json };
 }
 
 function weiToEth(wei) {
@@ -123,9 +127,9 @@ async function fetchPage(slug, apiKey, cursor) {
   return res.json();
 }
 
-async function fetchDepth(slug, apiKey, weth, maxPages) {
+async function fetchDepth(slug, apiKey, weth, maxPages, startCursor) {
   const seen = new Map(); // tokenId -> lowestWei (dedupe per token)
-  let cursor = "";
+  let cursor = startCursor || "";
   let pages = 0;
 
   process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
@@ -151,7 +155,13 @@ async function fetchDepth(slug, apiKey, weth, maxPages) {
   }
   prices.sort((a, b) => a - b);
 
-  return { prices, pagesScanned: pages, uniqueTokens: prices.length };
+  return {
+    prices,
+    pagesScanned: pages,
+    uniqueTokens: prices.length,
+    nextCursor: cursor || null,
+    stoppedByPageLimit: Boolean(cursor && pages >= maxPages),
+  };
 }
 
 function buildBands(prices, numBands) {
@@ -181,7 +191,7 @@ function bar(count, max, width = 20) {
 }
 
 function renderHuman(slug, chain, result, numBands) {
-  const { prices, pagesScanned, uniqueTokens } = result;
+  const { prices, pagesScanned, uniqueTokens, nextCursor } = result;
   if (prices.length === 0) {
     return `listing-depth  •  ${slug}  •  no active listings found`;
   }
@@ -207,13 +217,14 @@ function renderHuman(slug, chain, result, numBands) {
     `─────────────────────────────────────────────────────────────────`,
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
     firstGapAt
       ? `first gap: ≥${f(firstGapAt)} ETH  (+${((firstGapAt / floor - 1) * 100).toFixed(0)}% above floor)`
       : `no gaps in top ${numBands} price bands`,
     `─────────────────────────────────────────────────────────────────`,
     `price range (ETH)           count   pct   distribution         cum`,
     `─────────────────────────────────────────────────────────────────`,
-  ];
+  ].filter(Boolean);
 
   let cumulative = 0;
   for (const b of bands) {
@@ -234,11 +245,11 @@ function renderHuman(slug, chain, result, numBands) {
 }
 
 async function main() {
-  const { slug, bands, maxPages, chain, json } = parseArgs(process.argv.slice(2));
+  const { slug, bands, maxPages, cursor, chain, json } = parseArgs(process.argv.slice(2));
   const weth = WETH_BY_CHAIN[chain];
   const apiKey = loadKey();
 
-  const result = await fetchDepth(slug, apiKey, weth, maxPages);
+  const result = await fetchDepth(slug, apiKey, weth, maxPages, cursor);
 
   if (json) {
     const bandData = buildBands(result.prices, bands);
@@ -247,9 +258,12 @@ async function main() {
         {
           slug,
           chain,
+          filters: { bands, pages: maxPages, cursor },
           floor: result.prices[0] ?? null,
           uniqueTokens: result.uniqueTokens,
           pagesScanned: result.pagesScanned,
+          nextCursor: result.nextCursor,
+          stoppedByPageLimit: result.stoppedByPageLimit,
           bands: bandData.map((b) => ({
             loEth: parseFloat(b.lo.toFixed(6)),
             hiEth: b.hi ? parseFloat(b.hi.toFixed(6)) : null,
