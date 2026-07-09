@@ -10,6 +10,7 @@
 //   node sweep-quote.mjs <slug> <eth-budget>
 //   node sweep-quote.mjs <slug> <eth-budget> --json
 //   node sweep-quote.mjs <slug> <eth-budget> --max-pages 40
+//   node sweep-quote.mjs <slug> <eth-budget> --cursor <nextCursor>
 //   node sweep-quote.mjs <slug> <eth-budget> --chain base
 
 import { execSync } from "node:child_process";
@@ -51,9 +52,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: sweep-quote <slug> <eth-budget> [--json] [--max-pages N] [--chain <name>]\n` +
+    `usage: sweep-quote <slug> <eth-budget> [--json] [--max-pages N] [--cursor TOKEN] [--chain <name>]\n` +
       `       sweep-quote normies 5.0\n` +
       `       sweep-quote pudgypenguins 50 --json\n` +
+      `       sweep-quote pudgypenguins 50 --cursor <nextCursor> --json\n` +
       `       sweep-quote some-base-collection 1.0 --chain base\n` +
       `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
   );
@@ -62,15 +64,18 @@ function usage(msg) {
 
 function parseArgs(argv) {
   const positional = [];
-  const flags = { json: false, maxPages: 30, chain: "ethereum" };
+  const flags = { json: false, maxPages: 30, cursor: null, chain: "ethereum" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") flags.json = true;
     else if (a === "--max-pages") flags.maxPages = parseInt(argv[++i], 10);
+    else if (a === "--cursor") flags.cursor = argv[++i] ?? null;
     else if (a === "--chain") flags.chain = argv[++i]?.toLowerCase();
     else if (a === "-h" || a === "--help") usage();
     else positional.push(a);
   }
+  if (!Number.isFinite(flags.maxPages) || flags.maxPages < 1) usage("--max-pages must be >= 1");
+  if (flags.cursor === "") usage("--cursor requires a token");
   return { positional, flags };
 }
 
@@ -121,14 +126,16 @@ async function fetchPage(slug, apiKey, cursor) {
   return res.json();
 }
 
-async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain) {
+async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain, startCursor = null) {
   const weth = WETH_BY_CHAIN[chain] ?? WETH_BY_CHAIN.ethereum;
   const budgetWei = BigInt(Math.round(budgetEth * 1e18));
   // tokenId -> { totalWei (cheapest), contract }
   const cheapest = new Map();
-  let cursor = "";
+  let cursor = startCursor || "";
   let pages = 0;
   let listingsSeen = 0;
+  let stoppedByPageLimit = false;
+  let stoppedByBudgetHeuristic = false;
 
   while (pages < maxPages) {
     const page = await fetchPage(slug, apiKey, cursor);
@@ -156,6 +163,7 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain) {
       if (runningWei + item.totalWei > budgetWei) {
         if (item.totalWei > budgetWei * 3n) {
           cursor = "";
+          stoppedByBudgetHeuristic = true;
         }
         break;
       }
@@ -163,6 +171,7 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain) {
     }
     if (!cursor) break;
   }
+  stoppedByPageLimit = Boolean(cursor && pages >= maxPages);
 
   const sorted = [...cheapest.entries()]
     .map(([tokenId, v]) => ({ tokenId, totalWei: v.totalWei, contract: v.contract }))
@@ -192,6 +201,9 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain) {
     pagesScanned: pages,
     listingsSeen,
     uniqueTokens: cheapest.size,
+    nextCursor: cursor || null,
+    stoppedByPageLimit,
+    stoppedByBudgetHeuristic,
   };
 }
 
@@ -208,6 +220,11 @@ function renderHuman(slug, budgetEth, r, chain) {
     `scanned:     ${r.listingsSeen} listings across ${r.pagesScanned} pages (${r.uniqueTokens} unique tokens)`,
     `─────────────────────────────────────────────────────`,
   ];
+  if (r.nextCursor) {
+    lines.push(`resume:     next page available in JSON as nextCursor (use --cursor)`);
+  } else if (r.stoppedByBudgetHeuristic) {
+    lines.push(`scan stop:  deeper listings are unlikely to fit this budget`);
+  }
   if (r.sweptCount > 0) {
     const ids = r.tokenIds.slice(0, 20).join(", ");
     const more = r.tokenIds.length > 20 ? ` (+${r.tokenIds.length - 20} more)` : "";
@@ -227,11 +244,28 @@ async function main() {
   }
 
   const apiKey = loadKey();
-  const result = await quoteSweep(slug, budgetEth, apiKey, flags.maxPages, flags.chain);
+  const result = await quoteSweep(
+    slug,
+    budgetEth,
+    apiKey,
+    flags.maxPages,
+    flags.chain,
+    flags.cursor,
+  );
 
   if (flags.json) {
     process.stdout.write(
-      JSON.stringify({ slug, chain: flags.chain, budgetEth, ...result }, null, 2) + "\n",
+      JSON.stringify(
+        {
+          slug,
+          chain: flags.chain,
+          budgetEth,
+          filters: { maxPages: flags.maxPages, cursor: flags.cursor },
+          ...result,
+        },
+        null,
+        2,
+      ) + "\n",
     );
   } else {
     process.stdout.write(renderHuman(slug, budgetEth, result, flags.chain) + "\n");

@@ -177,7 +177,11 @@ slippage:    +28.05% vs floor
 
 Naive `100 / 4.67 = 21 NFTs` overshoots by 3 (~15 ETH).
 
-JSON for agents: `--json`. Pagination cap: `--max-pages N` (default 30).
+JSON for agents: `--json`. Pagination cap: `--max-pages N` (default 30). JSON includes `nextCursor`, `stoppedByPageLimit`, and `filters.cursor`; resume a capped scan without repeating earlier listing pages:
+```
+$ node tools/sweep-quote.mjs pudgypenguins 100 --max-pages 5 --json
+$ node tools/sweep-quote.mjs pudgypenguins 100 --cursor "$NEXT_CURSOR" --json
+```
 Listings priced in non-ETH/WETH currencies are skipped to keep totals honest.
 
 ### trait-floor
