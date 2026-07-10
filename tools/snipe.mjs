@@ -6,7 +6,7 @@
 // The "steal score" = how underpriced a token is relative to its rarity tier.
 //
 // usage:
-//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--chain ethereum] [--json]
+//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--cursor TOKEN] [--chain ethereum] [--json]
 //   node snipe.mjs normies
 //   node snipe.mjs pudgypenguins --limit 30 --min-rank 500
 //   node snipe.mjs normies --pct 10   # only top-10% rarity tokens
@@ -15,6 +15,7 @@
 //   --limit N       cheapest N listings to scan (default: 20, max: 50)
 //   --min-rank N    only show tokens with rarity rank <= N
 //   --pct N         only show tokens in top N% of supply by rarity (overrides --min-rank)
+//   --cursor TOKEN  resume from JSON nextCursor for deeper listing scans
 //   --chain <name>  chain to query (default: ethereum)
 //   --json          machine-readable JSON output
 
@@ -43,7 +44,7 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--chain ethereum] [--json]\n` +
+    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--cursor TOKEN] [--chain ethereum] [--json]\n` +
       `       snipe normies\n` +
       `       snipe pudgypenguins --limit 30 --min-rank 500\n` +
       `       snipe normies --pct 10\n`,
@@ -52,12 +53,13 @@ function usage(msg) {
 }
 
 function parseArgs(argv) {
-  const args = { slug: null, limit: 20, minRank: null, pct: null, chain: "ethereum", json: false };
+  const args = { slug: null, limit: 20, minRank: null, pct: null, cursor: null, chain: "ethereum", json: false };
   let i = 0;
   while (i < argv.length) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
     else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
+    else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
     else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
     else if (a === "--min-rank") { args.minRank = parseInt(argv[++i], 10); }
     else if (a === "--pct") { args.pct = parseFloat(argv[++i]); }
@@ -68,6 +70,7 @@ function parseArgs(argv) {
   }
   if (!args.slug) usage("need <slug>");
   if (!Number.isFinite(args.limit) || args.limit < 1) usage("--limit must be a positive number");
+  if (args.cursor === "") usage("--cursor requires a token");
   if (args.limit > 50) args.limit = 50;
   if (args.pct !== null && (args.pct <= 0 || args.pct > 100)) usage("--pct must be between 0 and 100");
   return args;
@@ -89,13 +92,14 @@ async function fetchFloor(slug, key) {
   return d.total?.floor_price ?? null;
 }
 
-// Fetch cheapest listings sorted ascending; returns array of {tokenId, contract, priceEth}
-async function fetchCheapListings(slug, chain, limit, key) {
+// Fetch cheapest listings sorted ascending; returns listings plus continuation cursor.
+async function fetchCheapListings(slug, chain, limit, cursor, key) {
   const pageSize = Math.min(limit, 50);
-  const d = await get(
-    `${BASE}/listings/collection/${slug}/best?limit=${pageSize}&chain=${chain}`,
-    key,
-  );
+  const url = new URL(`${BASE}/listings/collection/${slug}/best`);
+  url.searchParams.set("limit", String(pageSize));
+  url.searchParams.set("chain", chain);
+  if (cursor) url.searchParams.set("next", cursor);
+  const d = await get(url.toString(), key);
   const listings = d.listings ?? [];
   // Dedupe by tokenId — keep cheapest listing per token
   const seen = new Map();
@@ -112,7 +116,11 @@ async function fetchCheapListings(slug, chain, limit, key) {
       seen.set(tokenId, { tokenId, contract, priceEth });
     }
   }
-  return [...seen.values()].sort((a, b) => a.priceEth - b.priceEth).slice(0, limit);
+  return {
+    listings: [...seen.values()].sort((a, b) => a.priceEth - b.priceEth).slice(0, limit),
+    listingsSeen: listings.length,
+    nextCursor: d.next ?? null,
+  };
 }
 
 // Fetch rarity rank + metadata for a single token
@@ -152,13 +160,14 @@ async function main() {
     process.stderr.write(`snipe  *  ${args.slug}  *  fetching cheapest listings...\n`);
   }
 
-  const [colInfo, floor, listings] = await Promise.all([
+  const [colInfo, floor, listingPage] = await Promise.all([
     fetchCollectionInfo(args.slug, key),
     fetchFloor(args.slug, key),
-    fetchCheapListings(args.slug, args.chain, args.limit, key),
+    fetchCheapListings(args.slug, args.chain, args.limit, args.cursor, key),
   ]);
 
   const { name: colName, totalSupply } = colInfo;
+  const { listings, listingsSeen, nextCursor } = listingPage;
 
   // Compute effective minRank from --pct if provided
   let minRank = args.minRank;
@@ -188,7 +197,20 @@ async function main() {
 
   if (args.json) {
     process.stdout.write(
-      JSON.stringify({ slug: args.slug, floor, totalSupply, results: filtered }, null, 2) + "\n",
+      JSON.stringify(
+        {
+          slug: args.slug,
+          chain: args.chain,
+          floor,
+          totalSupply,
+          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, cursor: args.cursor },
+          listingsSeen,
+          nextCursor,
+          results: filtered,
+        },
+        null,
+        2,
+      ) + "\n",
     );
     return;
   }
@@ -197,7 +219,7 @@ async function main() {
   const sep = "-".repeat(84);
   console.log();
   console.log(`snipe  *  ${colName ?? args.slug}  *  ${args.chain}`);
-  console.log(`floor: ${fEth(floor)}   supply: ${totalSupply ?? "?"}   scanned: ${listings.length} cheapest listings`);
+  console.log(`floor: ${fEth(floor)}   supply: ${totalSupply ?? "?"}   scanned: ${listings.length} unique / ${listingsSeen} raw listings`);
   if (minRank != null) {
     const pctLabel = args.pct != null ? ` (top ${args.pct}%)` : "";
     console.log(`filter: rarity rank <= ${minRank}${pctLabel}`);
@@ -247,6 +269,10 @@ async function main() {
       console.log(`  ${e.name || "#" + e.tokenId}  rank #${e.rank} (top ${pct}%)  @  ${fEth(e.priceEth)}`);
       if (e.osUrl) console.log(`  ${e.osUrl}`);
     }
+  }
+
+  if (nextCursor) {
+    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor)`);
   }
 
   console.log();

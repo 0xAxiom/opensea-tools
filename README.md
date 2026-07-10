@@ -416,6 +416,23 @@ Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan
 
 JSON for agents: `node tools/collection-search.mjs azuki --json`
 
+### snipe
+
+"Is there a rare token slipping through near floor?" — `snipe` scans the cheapest listings, enriches each token with OpenSea rarity rank, and flags top-rarity candidates priced close to the floor.
+
+```
+$ node tools/snipe.mjs normies --limit 20 --pct 10
+$ node tools/snipe.mjs pudgypenguins --min-rank 500 --json
+```
+
+Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--cursor TOKEN`, `--chain <name>`, `--json`.
+
+JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`; resume the next cheapest-listings page without re-enriching page 1:
+```
+$ node tools/snipe.mjs normies --limit 20 --json
+$ node tools/snipe.mjs normies --limit 20 --cursor "$NEXT_CURSOR" --json
+```
+
 ### collection-activity
 
 "What's actually happening in this collection right now?" — `recent-sales` shows sales only; `token-events` shows one token's history. `collection-activity` shows the full event mix: sales, listings, item offers, collection offers, trait offers, and transfers in one chronological feed.
