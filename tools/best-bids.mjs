@@ -6,9 +6,10 @@
 // Answers "what can I sell into?" before deciding to list or accept.
 //
 // usage:
-//   node best-bids.mjs <slug> [--limit N] [--json]
+//   node best-bids.mjs <slug> [--limit N] [--cursor TOKEN] [--json]
 //   node best-bids.mjs normies
 //   node best-bids.mjs pudgypenguins --limit 50 --json
+//   node best-bids.mjs normies --limit 50 --cursor "$NEXT_CURSOR" --json
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -35,9 +36,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: best-bids <slug> [--limit N] [--json]\n` +
+    `usage: best-bids <slug> [--limit N] [--cursor TOKEN] [--json]\n` +
       `       best-bids normies\n` +
-      `       best-bids pudgypenguins --limit 50\n`,
+      `       best-bids pudgypenguins --limit 50\n` +
+      `       best-bids normies --limit 50 --cursor "$NEXT_CURSOR" --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -45,6 +47,7 @@ function usage(msg) {
 function parseArgs(argv) {
   let slug = null;
   let limit = 20;
+  let cursor = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -54,13 +57,16 @@ function parseArgs(argv) {
       const n = parseInt(argv[++i], 10);
       if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
       limit = n;
+    } else if (a === "--cursor") {
+      cursor = argv[++i];
+      if (!cursor) usage("--cursor requires a value");
     } else if (a === "-h" || a === "--help") usage();
     else if (!slug) slug = a;
     else usage(`unexpected argument: ${a}`);
   }
 
   if (!slug) usage("collection slug required");
-  return { slug, limit, json };
+  return { slug, limit, cursor, json };
 }
 
 async function osGet(path, apiKey) {
@@ -73,6 +79,12 @@ async function osGet(path, apiKey) {
     throw new Error(`OpenSea ${res.status} on ${path}: ${body.slice(0, 200)}`);
   }
   return res.json();
+}
+
+function collectionOffersPath(slug, limit, cursor) {
+  const params = new URLSearchParams({ limit: String(Math.min(limit, 100)) });
+  if (cursor) params.set("next", cursor);
+  return `/offers/collection/${encodeURIComponent(slug)}?${params.toString()}`;
 }
 
 function weiToEth(wei) {
@@ -119,20 +131,29 @@ function depthBuckets(prices, buckets = 5) {
 }
 
 async function run() {
-  const { slug, limit, json } = parseArgs(process.argv.slice(2));
+  const { slug, limit, cursor, json } = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
 
   if (!json) process.stderr.write(`best-bids  •  ${slug}  •  fetching…\n`);
 
   const [offersData, listingsData] = await Promise.all([
-    osGet(`/offers/collection/${slug}?limit=${Math.min(limit, 100)}`, apiKey),
+    osGet(collectionOffersPath(slug, limit, cursor), apiKey),
     osGet(`/listings/collection/${slug}/best?limit=1`, apiKey),
   ]);
 
   const offers = offersData.offers ?? [];
+  const nextCursor = offersData.next ?? null;
   if (offers.length === 0) {
     if (json) {
-      process.stdout.write(JSON.stringify({ collection: slug, bids: [], floor_eth: null }) + "\n");
+      process.stdout.write(
+        JSON.stringify({
+          collection: slug,
+          bids: [],
+          floor_eth: null,
+          nextCursor,
+          filters: { limit, cursor },
+        }) + "\n",
+      );
     } else {
       process.stderr.write(`best-bids  •  no active collection offers found\n`);
     }
@@ -186,6 +207,8 @@ async function run() {
           spread_pct: spreadPct !== null ? parseFloat(spreadPct.toFixed(2)) : null,
           bid_count: bids.length,
           median_bid_eth: parseFloat(median.toFixed(4)),
+          nextCursor,
+          filters: { limit, cursor },
           bids: bids.slice(0, limit),
         },
         null,
@@ -237,6 +260,10 @@ async function run() {
   }
   if (bids.length > 10) {
     process.stdout.write(`  … ${bids.length - 10} more (--limit to expand)\n`);
+  }
+  if (nextCursor) {
+    process.stdout.write(line + "\n");
+    process.stdout.write(`resume: best-bids ${slug} --limit ${limit} --cursor "${nextCursor}"\n`);
   }
   process.stdout.write(line + "\n");
 }

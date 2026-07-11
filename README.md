@@ -53,9 +53,13 @@ price           offerer         expires
 ────────────────────────────────────────────────────────
 ```
 
-Flags: `--limit N` (default 20, max 100), `--json`.
+Flags: `--limit N` (default 20, max 100), `--cursor TOKEN`, `--json`.
 
-JSON for agents: `node tools/best-bids.mjs pudgypenguins --json`
+JSON for agents includes `nextCursor` and `filters.cursor`; resume deeper offer pages without repeating page 1:
+```
+$ node tools/best-bids.mjs pudgypenguins --limit 50 --json
+$ node tools/best-bids.mjs pudgypenguins --limit 50 --cursor "$NEXT_CURSOR" --json
+```
 
 ### token-events
 
