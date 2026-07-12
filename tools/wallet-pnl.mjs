@@ -10,6 +10,7 @@
 //   node wallet-pnl.mjs <address> [options]
 //   node wallet-pnl.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
 //   node wallet-pnl.mjs 0xd8... --limit 200 --chain base --json
+//   node wallet-pnl.mjs 0xd8... --limit 200 --cursor "$NEXT_CURSOR" --json
 //   node wallet-pnl.mjs 0xd8... --by-collection
 //
 // Flags:
@@ -17,6 +18,7 @@
 //   --limit N            max sale events to analyze (default 100, max 500)
 //   --top N              top N wins/losses to show in table (default 5)
 //   --by-collection      add per-collection P&L breakdown
+//   --cursor TOKEN       resume from JSON nextCursor after a capped scan
 //   --json               machine-readable output
 
 import { execSync } from "node:child_process";
@@ -51,26 +53,37 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: wallet-pnl <address> [--chain ethereum] [--limit 100] [--top 5] [--by-collection] [--json]\n" +
+    "usage: wallet-pnl <address> [--chain ethereum] [--limit 100] [--top 5] [--by-collection] [--cursor TOKEN] [--json]\n" +
       "       wallet-pnl 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\n" +
-      "       wallet-pnl 0xd8... --limit 200 --by-collection --json\n",
+      "       wallet-pnl 0xd8... --limit 200 --by-collection --json\n" +
+      "       wallet-pnl 0xd8... --limit 200 --cursor <nextCursor> --json\n",
   );
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
-  const args = { address: null, chain: "ethereum", limit: 100, top: 5, byCollection: false, json: false };
+  const args = {
+    address: null,
+    chain: "ethereum",
+    limit: 100,
+    top: 5,
+    byCollection: false,
+    cursor: null,
+    json: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
+    else if (a === "--cursor" && argv[i + 1]) args.cursor = argv[++i];
     else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(500, Math.max(1, parseInt(argv[++i], 10)));
     else if (a === "--top" && argv[i + 1]) args.top = Math.max(1, parseInt(argv[++i], 10));
     else if (a === "--by-collection") args.byCollection = true;
     else if (!args.address) args.address = a;
   }
   if (!args.address) usage("address required");
+  if (args.cursor === "") usage("--cursor requires a token");
   return args;
 }
 
@@ -107,10 +120,11 @@ function ethPrice(payment) {
 
 // ── fetch all sale events for a wallet ────────────────────────────────────────
 
-async function fetchSaleEvents(address, chain, apiKey, maxEvents) {
+async function fetchSaleEvents(address, chain, apiKey, maxEvents, startCursor = null) {
   const events = [];
-  let next = null;
+  let next = startCursor;
   const pageSize = 50;
+  let pagesScanned = 0;
 
   while (events.length < maxEvents) {
     const params = {
@@ -122,13 +136,19 @@ async function fetchSaleEvents(address, chain, apiKey, maxEvents) {
 
     const data = await osGet(`/events/accounts/${address}`, apiKey, params);
     const page = data.asset_events ?? [];
+    pagesScanned++;
     events.push(...page);
 
     next = data.next;
     if (!next || page.length === 0) break;
   }
 
-  return events;
+  return {
+    events,
+    pagesScanned,
+    nextCursor: next ?? null,
+    stoppedByLimit: Boolean(next && events.length >= maxEvents),
+  };
 }
 
 // ── fetch collection floor price ─────────────────────────────────────────────
@@ -305,11 +325,24 @@ async function main() {
     process.stdout.write(`wallet-pnl  •  ${args.address.slice(0, 10)}…  •  fetching sale events…\n`);
   }
 
-  const events = await fetchSaleEvents(args.address, args.chain, apiKey, args.limit);
+  const scan = await fetchSaleEvents(args.address, args.chain, apiKey, args.limit, args.cursor);
+  const { events, pagesScanned, nextCursor, stoppedByLimit } = scan;
 
   if (events.length === 0) {
     if (args.json) {
-      console.log(JSON.stringify({ address: args.address, chain: args.chain, events: 0, realized: [], open: [] }));
+      console.log(
+        JSON.stringify({
+          address: args.address,
+          chain: args.chain,
+          events: 0,
+          pagesScanned,
+          nextCursor,
+          stoppedByLimit,
+          filters: { limit: args.limit, cursor: args.cursor },
+          realized: [],
+          open: [],
+        }),
+      );
     } else {
       console.log(`no sale events found for ${args.address} on ${args.chain}`);
     }
@@ -362,6 +395,10 @@ async function main() {
       address: args.address,
       chain: args.chain,
       eventsAnalyzed: events.length,
+      pagesScanned,
+      nextCursor,
+      stoppedByLimit,
+      filters: { limit: args.limit, cursor: args.cursor },
       realized: {
         count: realizedWithBasis.length,
         totalIn,
@@ -468,6 +505,9 @@ async function main() {
   console.log(sep);
   if (events.length >= args.limit) {
     console.log(`note: capped at --limit ${args.limit} events; increase for fuller history`);
+  }
+  if (nextCursor) {
+    console.log(`resume: wallet-pnl ${args.address} --chain ${args.chain} --limit ${args.limit} --cursor "${nextCursor}" --json`);
   }
 }
 
