@@ -238,8 +238,13 @@ boredbobs                        1       1 ETH         1 ETH
 ────────────────────────────────────────────────────────────
 ```
 
-Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N`, `--json`.
-Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor.
+Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N` (displayed collections), `--max-pages N` (200 NFTs/page, default 20), `--cursor TOKEN`, `--json`.
+Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor. JSON includes `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, and `filters.cursor`; resume capped portfolio scans without repeating earlier NFT pages:
+
+```
+$ node tools/wallet-holdings.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --max-pages 5 --json
+$ node tools/wallet-holdings.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --cursor "$NEXT_CURSOR" --json
+```
 
 ### rarity-rank
 

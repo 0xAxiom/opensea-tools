@@ -10,6 +10,7 @@
 //   node wallet-holdings.mjs <address> --chain base
 //   node wallet-holdings.mjs <address> --json
 //   node wallet-holdings.mjs <address> --limit 5   # show top N collections only
+//   node wallet-holdings.mjs <address> --max-pages 5 --cursor <nextCursor>
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -37,11 +38,21 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: wallet-holdings <address> [--chain ethereum|base|polygon] [--limit N] [--json]\n` +
+    `usage: wallet-holdings <address> [--chain ethereum|base|polygon] [--limit N] [--max-pages N] [--cursor TOKEN] [--json]\n` +
     `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045\n` +
-    `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n`,
+    `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n` +
+    `       wallet-holdings 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --max-pages 3 --cursor "$NEXT_CURSOR" --json\n\n` +
+    `  --limit controls displayed collections, not NFT scan depth\n` +
+    `  --max-pages caps OpenSea NFT pages scanned (200 NFTs/page, default 20, max 50)\n` +
+    `  --cursor resumes from JSON nextCursor after a capped scan\n`,
   );
   process.exit(msg ? 1 : 0);
+}
+
+function parsePositiveInt(raw, flagName, max = null) {
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  return max == null ? n : Math.min(max, n);
 }
 
 function parseArgs(argv) {
@@ -49,17 +60,22 @@ function parseArgs(argv) {
   let chain = "ethereum";
   let json = false;
   let limit = null;
+  let maxPages = 20;
+  let cursor = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) chain = argv[++i];
-    else if (a === "--limit" && argv[i + 1]) limit = parseInt(argv[++i], 10);
+    else if (a === "--cursor" && argv[i + 1]) cursor = argv[++i];
+    else if (a === "--limit" && argv[i + 1]) limit = parsePositiveInt(argv[++i], "--limit");
+    else if (a === "--max-pages" && argv[i + 1]) maxPages = parsePositiveInt(argv[++i], "--max-pages", 50);
     else if (!address && a.startsWith("0x")) address = a;
     else if (!address) address = a;
+    else usage(`unexpected argument: ${a}`);
   }
   if (!address) usage("address required");
-  return { address, chain, json, limit };
+  return { address, chain, json, limit, maxPages, cursor };
 }
 
 async function osGet(path, apiKey) {
@@ -74,18 +90,20 @@ async function osGet(path, apiKey) {
   return res.json();
 }
 
-// Paginate all NFTs for a wallet (up to maxPages pages of 200)
-async function fetchAllNfts(address, chain, apiKey, maxPages = 20) {
+// Paginate NFTs for a wallet (up to maxPages pages of 200)
+async function fetchAllNfts(address, chain, apiKey, maxPages = 20, startCursor = null) {
   const nfts = [];
-  let cursor = null;
+  let cursor = startCursor;
+  let pagesScanned = 0;
   for (let page = 0; page < maxPages; page++) {
     const qs = `limit=200${cursor ? `&next=${encodeURIComponent(cursor)}` : ""}`;
     const data = await osGet(`/chain/${chain}/account/${address}/nfts?${qs}`, apiKey);
+    pagesScanned += 1;
     if (data.nfts) nfts.push(...data.nfts);
-    if (!data.next) break;
+    if (!data.next) return { nfts, pagesScanned, nextCursor: null, stoppedByPageLimit: false };
     cursor = data.next;
   }
-  return nfts;
+  return { nfts, pagesScanned, nextCursor: cursor, stoppedByPageLimit: Boolean(cursor) };
 }
 
 // Fetch floor price for a collection slug; returns { floor, symbol }
@@ -119,15 +137,23 @@ async function main() {
   const apiKey = loadKey();
 
   // 1. Fetch all NFTs
-  const nfts = await fetchAllNfts(args.address, args.chain, apiKey);
+  const scan = await fetchAllNfts(args.address, args.chain, apiKey, args.maxPages, args.cursor);
+  const { nfts } = scan;
   if (nfts.length === 0) {
     if (args.json) {
       process.stdout.write(JSON.stringify({
         address: args.address, chain: args.chain,
         total_nfts: 0, collections: [], estimated_total_eth: null,
+        pagesScanned: scan.pagesScanned,
+        nextCursor: scan.nextCursor,
+        stoppedByPageLimit: scan.stoppedByPageLimit,
+        filters: { limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
       }) + "\n");
     } else {
       process.stdout.write(`wallet-holdings  \u2022  ${args.address}\nNo NFTs found on ${args.chain}.\n`);
+      if (scan.nextCursor) {
+        process.stdout.write(`resume: node tools/wallet-holdings.mjs ${args.address} --chain ${args.chain} --cursor "${scan.nextCursor}"\n`);
+      }
     }
     return;
   }
@@ -192,6 +218,10 @@ async function main() {
         estimated_total_eth: Math.round(totalEth * 10000) / 10000,
         estimated_total_usd: Math.round(totalEth * ETH_USD),
         nfts_without_floor: totalFloorless,
+        pagesScanned: scan.pagesScanned,
+        nextCursor: scan.nextCursor,
+        stoppedByPageLimit: scan.stoppedByPageLimit,
+        filters: { limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
         collections: displayRows,
       }, null, 2) + "\n",
     );
@@ -203,6 +233,9 @@ async function main() {
   const bar = "\u2500".repeat(60);
   process.stdout.write(`${header}\n${bar}\n`);
   process.stdout.write(`total NFTs:    ${nfts.length}  across ${rows.length} collection${rows.length === 1 ? "" : "s"}\n`);
+  process.stdout.write(`scan:          ${scan.pagesScanned} page${scan.pagesScanned === 1 ? "" : "s"}`);
+  if (scan.stoppedByPageLimit) process.stdout.write(`  (stopped at --max-pages ${args.maxPages})`);
+  process.stdout.write("\n");
   process.stdout.write(`est. value:    ${fmt(totalEth)} ETH  (${fmtUsd(totalEth)})`);
   if (totalFloorless > 0) process.stdout.write(`  +${totalFloorless} NFTs w/o floor`);
   process.stdout.write("\n" + bar + "\n");
@@ -233,6 +266,10 @@ async function main() {
 
   if (args.limit && rows.length > args.limit) {
     process.stdout.write(`  \u2026 ${rows.length - args.limit} more collections (use --limit to expand)\n`);
+  }
+
+  if (scan.nextCursor) {
+    process.stdout.write(`resume: node tools/wallet-holdings.mjs ${args.address} --chain ${args.chain} --cursor "${scan.nextCursor}" --max-pages ${args.maxPages}\n`);
   }
 
   process.stdout.write(bar + "\n");
