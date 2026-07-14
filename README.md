@@ -468,16 +468,17 @@ sale       Normie #693         0.3200 ETH  0x22e7...32b5 -> 0x1c65...89dd   1h a
 ------------------------------------------------------------------------------------
 ```
 
-Filter to specific event types:
+Filter to specific event types or one wallet's footprint:
 
 ```
 $ node tools/collection-activity.mjs normies --type sale --since 24h --limit 20
 $ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer --since 6h
+$ node tools/collection-activity.mjs normies --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --pages 10 --json
 ```
 
-Flags: `--limit N` (default 40, max 200), `--pages N` (default 5, max 20; cap API pages after client-side filters), `--cursor TOKEN` (resume from JSON `nextCursor`), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 40, max 200), `--pages N` (default 5, max 20; cap API pages after client-side filters), `--cursor TOKEN` (resume from JSON `nextCursor`), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--wallet 0x...` (only events involving the address as buyer/seller/maker/from/to), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
 
-JSON output includes `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`. When a sparse filter hits the page cap, feed `nextCursor` back through `--cursor` to continue without widening the scan.
+JSON output includes `filters.wallet`, `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`. When a sparse filter hits the page cap, feed `nextCursor` back through `--cursor` to continue without widening the scan.
 
 JSON for agents: `node tools/collection-activity.mjs pudgypenguins --type sale --limit 50 --json`
 

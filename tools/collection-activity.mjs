@@ -12,6 +12,7 @@
 //   node collection-activity.mjs <slug> [options]
 //   node collection-activity.mjs normies
 //   node collection-activity.mjs pudgypenguins --type sale --since 6h --limit 50
+//   node collection-activity.mjs normies --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json
 //   node collection-activity.mjs normies --json
 //
 // Flags:
@@ -23,6 +24,7 @@
 //   --min-eth N          only show priced events at or above N ETH
 //   --max-eth N          only show priced events at or below N ETH
 //   --since <window>     only show events newer than a relative window (e.g. 30m, 6h, 2d)
+//   --wallet <address>   only show events where this wallet is buyer/seller/maker/from/to
 //   --cursor <token>     resume from a prior JSON nextCursor/page cap
 //   --json               machine-readable output
 
@@ -63,14 +65,16 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--cursor TOKEN] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--wallet 0x...] [--cursor TOKEN] [--json]\n" +
       "       collection-activity normies\n" +
       "       collection-activity pudgypenguins --type sale --since 24h --min-eth 1 --limit 100 --json\n" +
+      "       collection-activity normies --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n" +
       "       collection-activity normies --type listing,item_offer\n\n" +
       "  --type accepts top-level types (sale, order, transfer)\n" +
       "         or order sub-types (listing, item_offer, collection_offer, trait_offer)\n" +
       "  --pages caps API pagination after filters; raise it for sparse filters\n" +
       "  --cursor resumes from JSON nextCursor when a filtered scan hits its page cap\n" +
+      "  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
       "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
@@ -104,6 +108,12 @@ function parseSinceWindow(raw) {
   };
 }
 
+function parseWallet(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(value)) usage("--wallet must be a 20-byte EVM address");
+  return value;
+}
+
 function parseArgs(argv) {
   const args = {
     slug: null,
@@ -115,6 +125,7 @@ function parseArgs(argv) {
     minEth: null,
     maxEth: null,
     since: null,
+    wallet: null,
     cursor: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -126,6 +137,7 @@ function parseArgs(argv) {
     else if (a === "--min-eth" && argv[i + 1]) args.minEth = parseEthAmount(argv[++i], "--min-eth");
     else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
     else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
+    else if (a === "--wallet" && argv[i + 1]) args.wallet = parseWallet(argv[++i]);
     else if (a === "--limit" && argv[i + 1]) {
       args.limit = parsePositiveInt(argv[++i], "--limit", 200);
     } else if (a === "--pages" && argv[i + 1]) {
@@ -232,6 +244,10 @@ function parseEvent(ev) {
 
 // Determine if an event passes the user's --type filter
 function matchesFilter(ev, types, priceFilter = {}) {
+  if (priceFilter.wallet) {
+    const actors = [ev.from, ev.to].filter(Boolean).map((addr) => addr.toLowerCase());
+    if (!actors.includes(priceFilter.wallet)) return false;
+  }
   if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return false;
   if (priceFilter.minEth != null || priceFilter.maxEth != null) {
     if (ev.price == null) return false;
@@ -343,7 +359,12 @@ async function main() {
     );
   }
 
-  const priceFilter = { minEth: args.minEth, maxEth: args.maxEth, afterTs: args.since?.afterTs ?? null };
+  const priceFilter = {
+    minEth: args.minEth,
+    maxEth: args.maxEth,
+    afterTs: args.since?.afterTs ?? null,
+    wallet: args.wallet,
+  };
   const [colName, activity] = await Promise.all([
     fetchCollectionName(args.slug, key),
     fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor),
@@ -373,6 +394,7 @@ async function main() {
           maxEth: args.maxEth,
           since: args.since?.label ?? null,
           afterTs: args.since?.afterTs ?? null,
+          wallet: args.wallet,
           cursor: args.cursor,
           pages: args.pages,
         },
@@ -411,8 +433,9 @@ async function main() {
     .map(([t, n]) => `${t}:${n}`);
   const volStr = saleCount > 0 ? `  *  sale vol: ${totalVol.toFixed(4)} ETH` : "";
   const pageStr = `  *  pages: ${pagesScanned}/${args.pages}`;
+  const walletStr = args.wallet ? `  *  wallet: ${shortAddr(args.wallet)}` : "";
   const capStr = stoppedByPageLimit ? "  *  page cap hit (use JSON nextCursor with --cursor, or raise --pages)" : "";
-  console.log(`${events.length} events${pageStr}  *  ${summaryParts.join("  ")}${volStr}${capStr}`);
+  console.log(`${events.length} events${pageStr}${walletStr}  *  ${summaryParts.join("  ")}${volStr}${capStr}`);
   console.log(SEP);
   console.log(
     "type".padEnd(11) +
