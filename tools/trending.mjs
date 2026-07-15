@@ -7,10 +7,10 @@
 // count, and 24h-vs-period-average momentum.
 //
 // usage:
-//   node trending.mjs [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--json]
+//   node trending.mjs [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--json]
 //   node trending.mjs
 //   node trending.mjs --period 1d --limit 10
-//   node trending.mjs --chain base --limit 20 --json
+//   node trending.mjs --chain base --limit 20 --max-floor 0.1 --json
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -44,18 +44,27 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: trending [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--json]\n` +
+    `usage: trending [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--json]\n` +
       `       trending                          # top 15 by 7d vol, ethereum\n` +
       `       trending --period 1d --limit 10   # hottest 10 by 24h vol\n` +
-      `       trending --chain base --json\n`,
+      `       trending --chain base --max-floor 0.1 --json\n`,
   );
   process.exit(msg ? 1 : 0);
+}
+
+function parseEthFlag(name, raw) {
+  if (raw == null) usage(`${name} requires a value`);
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) usage(`${name} must be a non-negative ETH amount`);
+  return n;
 }
 
 function parseArgs(argv) {
   let period = "7d";
   let limit = 15;
   let chain = "ethereum";
+  let minFloor = null;
+  let maxFloor = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -73,6 +82,10 @@ function parseArgs(argv) {
     } else if (a === "--chain") {
       chain = argv[++i];
       if (!chain) usage("--chain requires a value");
+    } else if (a === "--min-floor") {
+      minFloor = parseEthFlag("--min-floor", argv[++i]);
+    } else if (a === "--max-floor") {
+      maxFloor = parseEthFlag("--max-floor", argv[++i]);
     } else if (a === "-h" || a === "--help") {
       usage();
     } else {
@@ -80,7 +93,11 @@ function parseArgs(argv) {
     }
   }
 
-  return { period, limit, chain, json };
+  if (minFloor != null && maxFloor != null && minFloor > maxFloor) {
+    usage("--min-floor cannot be greater than --max-floor");
+  }
+
+  return { period, limit, chain, minFloor, maxFloor, json };
 }
 
 async function osGet(path, apiKey) {
@@ -150,10 +167,17 @@ function pad(s, len, right = false) {
 }
 
 async function main() {
-  const { period, limit, chain, json: jsonMode } = parseArgs(process.argv.slice(2));
+  const { period, limit, chain, minFloor, maxFloor, json: jsonMode } = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
 
-  process.stderr.write(`trending  *  ${chain}  *  top ${limit} by ${period} volume  *  fetching...\r`);
+  const floorLabel = [
+    minFloor != null ? `floor >= ${minFloor} ETH` : null,
+    maxFloor != null ? `floor <= ${maxFloor} ETH` : null,
+  ].filter(Boolean).join("  *  ");
+
+  process.stderr.write(
+    `trending  *  ${chain}  *  top ${limit} by ${period} volume${floorLabel ? `  *  ${floorLabel}` : ""}  *  fetching...\r`,
+  );
 
   const orderBy = PERIOD_KEY[period];
   const listData = await osGet(
@@ -180,11 +204,14 @@ async function main() {
 
   process.stderr.write(`${" ".repeat(70)}\r`);
 
-  const rows = results.map((r, idx) => ({
-    rank: idx + 1,
-    ...r,
-    momentum_pct: momentum(r.volume_1d, r.volume_7d),
-  }));
+  const rows = results
+    .filter((r) => minFloor == null || (r.floor != null && r.floor >= minFloor))
+    .filter((r) => maxFloor == null || (r.floor != null && r.floor <= maxFloor))
+    .map((r, idx) => ({
+      rank: idx + 1,
+      ...r,
+      momentum_pct: momentum(r.volume_1d, r.volume_7d),
+    }));
 
   if (jsonMode) {
     process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
@@ -196,7 +223,7 @@ async function main() {
   const periodLabel = { "1d": "24h vol", "7d": "7d vol ", "30d": "30d vol" }[period];
 
   const SEP = "-".repeat(88);
-  console.log(`\ntrending  *  ${chain}  *  top ${rows.length} by ${period} volume`);
+  console.log(`\ntrending  *  ${chain}  *  top ${rows.length} by ${period} volume${floorLabel ? `  *  ${floorLabel}` : ""}`);
   console.log(SEP);
   console.log(
     `${pad("#", 3)}  ${pad("collection", 28)}  ${pad("floor (ETH)", 11, true)}  ${pad(periodLabel, 13, true)}  ${pad("sales", 6, true)}  24h vs avg`,
