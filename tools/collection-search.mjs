@@ -11,10 +11,13 @@
 //   node collection-search.mjs "pudgy penguins"
 //   node collection-search.mjs normies
 //   node collection-search.mjs azuki --chain ethereum --json
+//   node collection-search.mjs ape --min-floor 1 --max-floor 10 --json
 //
 // Flags:
 //   --chain <name>   chain to scan (default: ethereum)
 //   --limit N        top-N collections to scan from volume list (default 100)
+//   --min-floor ETH  only return matches with floor >= ETH
+//   --max-floor ETH  only return matches with floor <= ETH
 //   --json           machine-readable output
 
 import { execSync } from "node:child_process";
@@ -49,26 +52,47 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-search <query> [--chain ethereum] [--limit 100] [--json]\n" +
+    "usage: collection-search <query> [--chain ethereum] [--limit 100] [--min-floor ETH] [--max-floor ETH] [--json]\n" +
       '       collection-search "pudgy penguins"\n' +
       "       collection-search normies --chain ethereum\n" +
-      "       collection-search azuki --json\n",
+      "       collection-search ape --min-floor 1 --max-floor 10 --json\n",
   );
   process.exit(msg ? 1 : 0);
 }
 
+function parseEthFlag(name, raw) {
+  if (raw == null || raw === "") usage(`${name} requires an ETH value`);
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) usage(`${name} must be a non-negative number`);
+  return value;
+}
+
 function parseArgs(argv) {
-  const args = { query: null, chain: "ethereum", limit: 100, json: false };
+  const args = { query: null, chain: "ethereum", limit: 100, minFloor: null, maxFloor: null, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
     else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
+    else if (a === "--min-floor") args.minFloor = parseEthFlag("--min-floor", argv[++i]);
+    else if (a === "--max-floor") args.maxFloor = parseEthFlag("--max-floor", argv[++i]);
     else if (!args.query) args.query = a;
+    else usage(`unexpected argument: ${a}`);
   }
   if (!args.query) usage("query required");
+  if (args.minFloor != null && args.maxFloor != null && args.minFloor > args.maxFloor) {
+    usage("--min-floor cannot be greater than --max-floor");
+  }
   return args;
+}
+
+function inFloorBand(hit, minFloor, maxFloor) {
+  if (minFloor == null && maxFloor == null) return true;
+  if (hit.floorPrice == null) return false;
+  if (minFloor != null && hit.floorPrice < minFloor) return false;
+  if (maxFloor != null && hit.floorPrice > maxFloor) return false;
+  return true;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -256,11 +280,18 @@ async function main() {
     }
   }
 
+  const filteredHits = hits.filter((h) => inFloorBand(h, args.minFloor, args.maxFloor));
+
   if (args.json) {
-    console.log(JSON.stringify({ query: args.query, chain: args.chain, results: hits }, null, 2));
+    console.log(JSON.stringify({
+      query: args.query,
+      chain: args.chain,
+      filters: { limit: args.limit, minFloor: args.minFloor, maxFloor: args.maxFloor },
+      results: filteredHits,
+    }, null, 2));
   } else {
     console.log();
-    console.log(renderHuman(hits));
+    console.log(renderHuman(filteredHits));
   }
 }
 

@@ -427,9 +427,11 @@ collection-search  •  "bored ape"  •  looking up…
         floor: 9.3500 ETH  7d-vol: 668.6000 ETH
 ```
 
-Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100), `--json`.
+Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100), `--min-floor ETH`, `--max-floor ETH`, `--json`.
 
-JSON for agents: `node tools/collection-search.mjs azuki --json`
+Floor filters run after direct/scan matches are enriched with live stats; matches with unknown floor are excluded when a floor band is set. Use this when a broad query (for example `ape`) needs to resolve to an affordable or premium collection before passing the slug to market tools.
+
+JSON for agents: `node tools/collection-search.mjs ape --min-floor 1 --max-floor 10 --json`
 
 ### snipe
 
