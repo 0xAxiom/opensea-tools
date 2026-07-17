@@ -5,9 +5,10 @@
 // Complements collection-stats (static snapshot) with real transaction data.
 //
 // usage:
-//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--json]
+//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--json]
 //   node recent-sales.mjs normies
 //   node recent-sales.mjs pudgypenguins --limit 50 --json
+//   node recent-sales.mjs normies --min-price 0.3 --max-price 0.6 --json
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,9 +37,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--json]\n` +
+    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--json]\n` +
       `       recent-sales normies\n` +
       `       recent-sales pudgypenguins --limit 50\n` +
+      `       recent-sales normies --min-price 0.3 --max-price 0.6 --json\n` +
       `       recent-sales normies --cursor <nextCursor> --json\n`,
   );
   process.exit(msg ? 1 : 0);
@@ -49,6 +51,8 @@ function parseArgs(argv) {
   let limit = 20;
   let maxPages = 5;
   let cursor = null;
+  let minPrice = null;
+  let maxPrice = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -65,13 +69,22 @@ function parseArgs(argv) {
     } else if (a === "--cursor") {
       cursor = argv[++i];
       if (!cursor) usage("--cursor requires a token");
+    } else if (a === "--min-price") {
+      minPrice = parseFloat(argv[++i]);
+      if (!Number.isFinite(minPrice) || minPrice < 0) usage("--min-price must be a non-negative ETH amount");
+    } else if (a === "--max-price") {
+      maxPrice = parseFloat(argv[++i]);
+      if (!Number.isFinite(maxPrice) || maxPrice < 0) usage("--max-price must be a non-negative ETH amount");
     } else if (a === "-h" || a === "--help") usage();
     else if (!slug) slug = a;
     else usage(`unexpected argument: ${a}`);
   }
 
   if (!slug) usage("collection slug required");
-  return { slug, limit, maxPages, cursor, json };
+  if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) {
+    usage("--min-price cannot be greater than --max-price");
+  }
+  return { slug, limit, maxPages, cursor, minPrice, maxPrice, json };
 }
 
 async function osGet(path, apiKey) {
@@ -112,12 +125,21 @@ function fmt(n, dec = 4) {
   return n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
 
-async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null) {
+function matchesPriceFilter(sale, { minPrice, maxPrice }) {
+  if (minPrice === null && maxPrice === null) return true;
+  if (sale.price === null || (sale.currency !== "ETH" && sale.currency !== "WETH")) return false;
+  if (minPrice !== null && sale.price < minPrice) return false;
+  if (maxPrice !== null && sale.price > maxPrice) return false;
+  return true;
+}
+
+async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, priceFilters = { minPrice: null, maxPrice: null }) {
   const sales = [];
   let cursor = startCursor;
   let pages = 0;
+  let salesScanned = 0;
 
-  const perPage = Math.min(limit, 50); // OS API max per page is 50
+  const perPage = 50; // OS API max per page is 50; filters may need deeper scans
 
   while (sales.length < limit && pages < maxPages) {
     const qs = new URLSearchParams({ event_type: "sale", limit: String(perPage) });
@@ -137,7 +159,7 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null) {
           ? weiToEth(pay.quantity || "0", decimals)
           : null;
 
-      sales.push({
+      const sale = {
         tokenId: ev.nft?.identifier ?? "?",
         tokenName: ev.nft?.name ?? `#${ev.nft?.identifier}`,
         url: ev.nft?.opensea_url ?? null,
@@ -150,7 +172,9 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null) {
         priceRaw: pay.quantity ?? "0",
         currency: pay.symbol ?? "?",
         chain: ev.chain ?? "ethereum",
-      });
+      };
+      salesScanned++;
+      if (matchesPriceFilter(sale, priceFilters)) sales.push(sale);
     }
 
     cursor = data.next ?? null;
@@ -160,6 +184,7 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null) {
 
   return {
     sales,
+    salesScanned,
     pagesScanned: pages,
     nextCursor: cursor,
     stoppedByPageLimit: Boolean(cursor && sales.length < limit && pages >= maxPages),
@@ -176,7 +201,7 @@ async function resolveCollectionName(slug, apiKey) {
 }
 
 async function run() {
-  const { slug, limit, maxPages, cursor, json } = parseArgs(process.argv.slice(2));
+  const { slug, limit, maxPages, cursor, minPrice, maxPrice, json } = parseArgs(process.argv.slice(2));
 
   const apiKey = loadKey();
 
@@ -186,17 +211,18 @@ async function run() {
 
   const [name, page] = await Promise.all([
     resolveCollectionName(slug, apiKey),
-    fetchSales(slug, limit, maxPages, apiKey, cursor),
+    fetchSales(slug, limit, maxPages, apiKey, cursor, { minPrice, maxPrice }),
   ]);
-  const { sales, pagesScanned, nextCursor, stoppedByPageLimit } = page;
+  const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit } = page;
 
   if (sales.length === 0) {
     if (json) {
       process.stdout.write(JSON.stringify({
         collection: slug,
         name,
-        filters: { limit, pages: maxPages, cursor },
+        filters: { limit, pages: maxPages, cursor, minPrice, maxPrice },
         salesFetched: 0,
+        salesScanned,
         pagesScanned,
         nextCursor,
         stoppedByPageLimit,
@@ -229,8 +255,9 @@ async function run() {
         {
           collection: slug,
           name,
-          filters: { limit, pages: maxPages, cursor },
+          filters: { limit, pages: maxPages, cursor, minPrice, maxPrice },
           salesFetched: sales.length,
+          salesScanned,
           pagesScanned,
           nextCursor,
           stoppedByPageLimit,
@@ -260,6 +287,12 @@ async function run() {
   const SEP = "─".repeat(74);
   process.stdout.write(`\nrecent-sales  •  ${name} (${slug})\n`);
   process.stdout.write(`${SEP}\n`);
+  if (minPrice !== null || maxPrice !== null) {
+    const lowBound = minPrice === null ? "0" : fmt(minPrice, 4);
+    const highBound = maxPrice === null ? "∞" : fmt(maxPrice, 4);
+    process.stdout.write(`price filter: ${lowBound}–${highBound} ETH  •  scanned ${salesScanned} sales\n`);
+    process.stdout.write(`${SEP}\n`);
+  }
 
   if (ethSales.length > 0) {
     process.stdout.write(
