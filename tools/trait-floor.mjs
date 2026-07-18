@@ -7,11 +7,12 @@
 // collection floor.
 //
 // usage:
-//   node trait-floor.mjs <slug> <Trait:Value> [Trait2:Value2 ...]
+//   node trait-floor.mjs <slug> <Trait:Value> [Trait2:Value2 ...] [options]
 //   node trait-floor.mjs normies "Background:Enchanted Forest"
 //   node trait-floor.mjs pudgypenguins "Background:Blue" "Body:Normal" --json
 //
 // Trait:Value pairs are colon-separated; spaces allowed if quoted.
+// Flags: --limit N (default 5), --pages N (default 1), --cursor TOKEN, --json
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -38,20 +39,29 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: trait-floor <slug> <Trait:Value> [Trait2:Value2 ...] [--json] [--limit N]\n` +
+    `usage: trait-floor <slug> <Trait:Value> [Trait2:Value2 ...] [--json] [--limit N] [--pages N] [--cursor TOKEN]\n` +
       `       trait-floor normies "Background:Enchanted Forest"\n` +
-      `       trait-floor pudgypenguins "Background:Blue" "Body:Normal" --json\n`,
+      `       trait-floor pudgypenguins "Background:Blue" "Body:Normal" --json\n` +
+      `       trait-floor normies "Background:Blue" --pages 3 --cursor "$NEXT_CURSOR" --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
 
+function parsePositiveInt(raw, flagName, max) {
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  return Math.min(max, n);
+}
+
 function parseArgs(argv) {
-  const args = { slug: null, traits: [], json: false, limit: 5 };
+  const args = { slug: null, traits: [], json: false, limit: 5, pages: 1, cursor: null };
   let i = 0;
   while (i < argv.length) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
-    else if (a === "--limit") { args.limit = parseInt(argv[++i], 10) || 5; }
+    else if (a === "--limit" && argv[i + 1]) { args.limit = parsePositiveInt(argv[++i], "--limit", 100); }
+    else if (a === "--pages" && argv[i + 1]) { args.pages = parsePositiveInt(argv[++i], "--pages", 20); }
+    else if (a === "--cursor" && argv[i + 1]) { args.cursor = argv[++i]; }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
     else { args.traits.push(a); }
@@ -91,26 +101,46 @@ function listingEth(listing) {
   return Number(BigInt(priceWei)) / 10 ** decimals;
 }
 
-async function fetchTraitFloor(slug, traitObjs, limit, apiKey) {
-  // Fetch both trait-filtered listings AND collection floor in parallel
+async function fetchTraitListings(slug, traitObjs, limit, pages, startCursor, apiKey) {
   const traitsParam = JSON.stringify(traitObjs);
+  const listings = [];
+  let cursor = startCursor;
+  let pagesScanned = 0;
+  let stoppedByPageLimit = false;
 
-  const [listingsData, statsData] = await Promise.all([
-    osGet(`/listings/collection/${slug}/best`, apiKey, {
-      limit: String(limit),
+  while (listings.length < limit && pagesScanned < pages) {
+    const data = await osGet(`/listings/collection/${slug}/best`, apiKey, {
+      limit: String(Math.min(50, limit - listings.length)),
       traits: traitsParam,
-    }),
+      ...(cursor ? { next: cursor } : {}),
+    });
+    const pageListings = data.listings ?? data.orders ?? [];
+    pagesScanned++;
+    listings.push(...pageListings);
+    cursor = data.next ?? null;
+    if (!cursor || pageListings.length === 0) break;
+  }
+
+  if (cursor && listings.length < limit && pagesScanned >= pages) {
+    stoppedByPageLimit = true;
+  }
+
+  return { listings: listings.slice(0, limit), pagesScanned, stoppedByPageLimit, nextCursor: cursor };
+}
+
+async function fetchTraitFloor(slug, traitObjs, limit, pages, cursor, apiKey) {
+  // Fetch both trait-filtered listings AND collection floor in parallel
+  const [listingScan, statsData] = await Promise.all([
+    fetchTraitListings(slug, traitObjs, limit, pages, cursor, apiKey),
     osGet(`/collections/${slug}/stats`, apiKey),
   ]);
-
-  const listings = listingsData.listings ?? listingsData.orders ?? [];
 
   // Derive collection floor from stats
   const d1 = statsData.intervals?.find((i) => i.interval === "one_day") || {};
   const collectionFloorEth =
     d1.floor_price ?? statsData.total?.floor_price ?? null;
 
-  const items = listings
+  const items = listingScan.listings
     .map((l) => {
       const eth = listingEth(l);
       const tokenId =
@@ -131,11 +161,15 @@ async function fetchTraitFloor(slug, traitObjs, limit, apiKey) {
   return {
     slug,
     traits: traitObjs,
+    filters: { limit, pages, cursor },
     traitFloorEth,
     collectionFloorEth,
     premiumPct: premium != null ? premium * 100 : null,
     listings: items,
     listingsFound: items.length,
+    pagesScanned: listingScan.pagesScanned,
+    stoppedByPageLimit: listingScan.stoppedByPageLimit,
+    nextCursor: listingScan.nextCursor,
   };
 }
 
@@ -155,8 +189,12 @@ function renderHuman(r) {
     `─────────────────────────────────────────────────────`,
     `trait floor:        ${f(r.traitFloorEth)} ETH${premiumStr}`,
     `collection floor:   ${f(r.collectionFloorEth)} ETH`,
-    `listings found:     ${r.listingsFound}`,
+    `listings found:     ${r.listingsFound}  (pages ${r.pagesScanned}/${r.filters.pages})`,
   ];
+
+  if (r.stoppedByPageLimit) {
+    lines.push(`page cap hit:      use JSON nextCursor with --cursor, or raise --pages`);
+  }
 
   if (r.listings.length > 1) {
     lines.push(``);
@@ -179,7 +217,7 @@ async function main() {
   const traitObjs = args.traits.map(parseTrait);
   const apiKey = loadKey();
 
-  const result = await fetchTraitFloor(args.slug, traitObjs, args.limit, apiKey);
+  const result = await fetchTraitFloor(args.slug, traitObjs, args.limit, args.pages, args.cursor, apiKey);
 
   if (args.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
