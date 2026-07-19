@@ -53,9 +53,14 @@ price           offerer         expires
 ────────────────────────────────────────────────────────
 ```
 
-Flags: `--limit N` (default 20, max 100), `--cursor TOKEN`, `--json`.
+Flags: `--limit N` (default 20, max 100), `--min-bid ETH`, `--max-bid ETH`, `--cursor TOKEN`, `--json`.
 
-JSON for agents includes `nextCursor` and `filters.cursor`; resume deeper offer pages without repeating page 1:
+Use bid bands when an agent only cares about actionable liquidity inside a target exit range:
+```
+$ node tools/best-bids.mjs normies --min-bid 0.3 --max-bid 0.8 --json
+```
+
+JSON for agents includes `nextCursor` and `filters.cursor`/`filters.minBid`/`filters.maxBid`; resume deeper offer pages without repeating page 1:
 ```
 $ node tools/best-bids.mjs pudgypenguins --limit 50 --json
 $ node tools/best-bids.mjs pudgypenguins --limit 50 --cursor "$NEXT_CURSOR" --json

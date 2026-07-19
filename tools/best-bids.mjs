@@ -6,7 +6,7 @@
 // Answers "what can I sell into?" before deciding to list or accept.
 //
 // usage:
-//   node best-bids.mjs <slug> [--limit N] [--cursor TOKEN] [--json]
+//   node best-bids.mjs <slug> [--limit N] [--min-bid ETH] [--max-bid ETH] [--cursor TOKEN] [--json]
 //   node best-bids.mjs normies
 //   node best-bids.mjs pudgypenguins --limit 50 --json
 //   node best-bids.mjs normies --limit 50 --cursor "$NEXT_CURSOR" --json
@@ -36,12 +36,19 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: best-bids <slug> [--limit N] [--cursor TOKEN] [--json]\n` +
+    `usage: best-bids <slug> [--limit N] [--min-bid ETH] [--max-bid ETH] [--cursor TOKEN] [--json]\n` +
       `       best-bids normies\n` +
       `       best-bids pudgypenguins --limit 50\n` +
+      `       best-bids normies --min-bid 0.3 --max-bid 0.8 --json\n` +
       `       best-bids normies --limit 50 --cursor "$NEXT_CURSOR" --json\n`,
   );
   process.exit(msg ? 1 : 0);
+}
+
+function parseEthAmount(raw, flagName) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  return n;
 }
 
 function parseArgs(argv) {
@@ -49,6 +56,8 @@ function parseArgs(argv) {
   let limit = 20;
   let cursor = null;
   let json = false;
+  let minBid = null;
+  let maxBid = null;
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -57,6 +66,12 @@ function parseArgs(argv) {
       const n = parseInt(argv[++i], 10);
       if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
       limit = n;
+    } else if (a === "--min-bid") {
+      if (!argv[i + 1]) usage("--min-bid requires a value");
+      minBid = parseEthAmount(argv[++i], "--min-bid");
+    } else if (a === "--max-bid") {
+      if (!argv[i + 1]) usage("--max-bid requires a value");
+      maxBid = parseEthAmount(argv[++i], "--max-bid");
     } else if (a === "--cursor") {
       cursor = argv[++i];
       if (!cursor) usage("--cursor requires a value");
@@ -66,7 +81,10 @@ function parseArgs(argv) {
   }
 
   if (!slug) usage("collection slug required");
-  return { slug, limit, cursor, json };
+  if (minBid != null && maxBid != null && minBid > maxBid) {
+    usage("--min-bid cannot be greater than --max-bid");
+  }
+  return { slug, limit, cursor, json, minBid, maxBid };
 }
 
 async function osGet(path, apiKey) {
@@ -131,7 +149,7 @@ function depthBuckets(prices, buckets = 5) {
 }
 
 async function run() {
-  const { slug, limit, cursor, json } = parseArgs(process.argv.slice(2));
+  const { slug, limit, cursor, json, minBid, maxBid } = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
 
   if (!json) process.stderr.write(`best-bids  •  ${slug}  •  fetching…\n`);
@@ -151,7 +169,7 @@ async function run() {
           bids: [],
           floor_eth: null,
           nextCursor,
-          filters: { limit, cursor },
+          filters: { limit, minBid, maxBid, cursor },
         }) + "\n",
       );
     } else {
@@ -180,6 +198,11 @@ async function run() {
       };
     })
     .filter(Boolean)
+    .filter((b) => {
+      if (minBid != null && b.eth < minBid) return false;
+      if (maxBid != null && b.eth > maxBid) return false;
+      return true;
+    })
     .sort((a, b) => b.eth - a.eth);
 
   // Floor listing price
@@ -208,7 +231,7 @@ async function run() {
           bid_count: bids.length,
           median_bid_eth: parseFloat(median.toFixed(4)),
           nextCursor,
-          filters: { limit, cursor },
+          filters: { limit, minBid, maxBid, cursor },
           bids: bids.slice(0, limit),
         },
         null,
@@ -238,6 +261,11 @@ async function run() {
     process.stdout.write(`best bid:  ${fmtEth(bestBid)}\n`);
   }
   process.stdout.write(`bids shown:  ${bids.length}   median: ${fmtEth(median)}\n`);
+  if (minBid != null || maxBid != null) {
+    const lo = minBid != null ? `${minBid.toFixed(4)} ETH` : "0 ETH";
+    const hi = maxBid != null ? `${maxBid.toFixed(4)} ETH` : "∞";
+    process.stdout.write(`bid filter:  ${lo} – ${hi}\n`);
+  }
 
   if (bands.length > 1) {
     process.stdout.write(line + "\n");
@@ -263,7 +291,9 @@ async function run() {
   }
   if (nextCursor) {
     process.stdout.write(line + "\n");
-    process.stdout.write(`resume: best-bids ${slug} --limit ${limit} --cursor "${nextCursor}"\n`);
+    const minPart = minBid != null ? ` --min-bid ${minBid}` : "";
+    const maxPart = maxBid != null ? ` --max-bid ${maxBid}` : "";
+    process.stdout.write(`resume: best-bids ${slug} --limit ${limit}${minPart}${maxPart} --cursor "${nextCursor}"\n`);
   }
   process.stdout.write(line + "\n");
 }
