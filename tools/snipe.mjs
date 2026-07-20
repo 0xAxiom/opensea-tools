@@ -6,15 +6,16 @@
 // The "steal score" = how underpriced a token is relative to its rarity tier.
 //
 // usage:
-//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--cursor TOKEN] [--chain ethereum] [--json]
+//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--cursor TOKEN] [--chain ethereum] [--json]
 //   node snipe.mjs normies
 //   node snipe.mjs pudgypenguins --limit 30 --min-rank 500
-//   node snipe.mjs normies --pct 10   # only top-10% rarity tokens
+//   node snipe.mjs normies --pct 10 --max-premium 25   # top-10% rarity near floor
 //
 // Flags:
 //   --limit N       cheapest N listings to scan (default: 20, max: 50)
 //   --min-rank N    only show tokens with rarity rank <= N
 //   --pct N         only show tokens in top N% of supply by rarity (overrides --min-rank)
+//   --max-premium PCT only show listings at or below PCT above floor (requires live floor)
 //   --cursor TOKEN  resume from JSON nextCursor for deeper listing scans
 //   --chain <name>  chain to query (default: ethereum)
 //   --json          machine-readable JSON output
@@ -44,16 +45,22 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--cursor TOKEN] [--chain ethereum] [--json]\n` +
+    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--cursor TOKEN] [--chain ethereum] [--json]\n` +
       `       snipe normies\n` +
       `       snipe pudgypenguins --limit 30 --min-rank 500\n` +
-      `       snipe normies --pct 10\n`,
+      `       snipe normies --pct 10 --max-premium 25\n`,
   );
   process.exit(msg ? 1 : 0);
 }
 
+function parseNonNegativeNumber(raw, flagName) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  return n;
+}
+
 function parseArgs(argv) {
-  const args = { slug: null, limit: 20, minRank: null, pct: null, cursor: null, chain: "ethereum", json: false };
+  const args = { slug: null, limit: 20, minRank: null, pct: null, maxPremium: null, cursor: null, chain: "ethereum", json: false };
   let i = 0;
   while (i < argv.length) {
     const a = argv[i];
@@ -63,6 +70,7 @@ function parseArgs(argv) {
     else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
     else if (a === "--min-rank") { args.minRank = parseInt(argv[++i], 10); }
     else if (a === "--pct") { args.pct = parseFloat(argv[++i]); }
+    else if (a === "--max-premium") { args.maxPremium = parseNonNegativeNumber(argv[++i], "--max-premium"); }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
     else usage(`unexpected argument: ${a}`);
@@ -190,10 +198,15 @@ async function main() {
     vsFloor: floor ? ((l.priceEth - floor) / floor) * 100 : null,
   }));
 
-  // Apply minRank filter
+  // Apply rarity and price discipline filters. `--max-premium` keeps the tool
+  // honest: rare is not a snipe if it is already priced far above floor.
   const filtered = minRank != null
     ? enriched.filter((e) => e.rank != null && e.rank <= minRank)
     : enriched;
+
+  const priceFiltered = args.maxPremium != null
+    ? filtered.filter((e) => e.vsFloor != null && e.vsFloor <= args.maxPremium)
+    : filtered;
 
   if (args.json) {
     process.stdout.write(
@@ -203,10 +216,10 @@ async function main() {
           chain: args.chain,
           floor,
           totalSupply,
-          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, cursor: args.cursor },
+          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, maxPremium: args.maxPremium, cursor: args.cursor },
           listingsSeen,
           nextCursor,
-          results: filtered,
+          results: priceFiltered,
         },
         null,
         2,
@@ -224,10 +237,13 @@ async function main() {
     const pctLabel = args.pct != null ? ` (top ${args.pct}%)` : "";
     console.log(`filter: rarity rank <= ${minRank}${pctLabel}`);
   }
+  if (args.maxPremium != null) {
+    console.log(`filter: price <= floor + ${args.maxPremium}%`);
+  }
   console.log(sep);
 
-  if (filtered.length === 0) {
-    console.log(`(no listings match filter -- try a looser --min-rank or --pct)`);
+  if (priceFiltered.length === 0) {
+    console.log(`(no listings match filter -- try a looser --min-rank, --pct, or --max-premium)`);
     console.log(sep);
     return;
   }
@@ -243,7 +259,7 @@ async function main() {
   );
   console.log(sep);
 
-  for (const e of filtered) {
+  for (const e of priceFiltered) {
     const price = fEth(e.priceEth).padEnd(13);
     const name  = (e.name || `#${e.tokenId}`).slice(0, 17).padEnd(18);
     const rank  = e.rank != null ? String(e.rank).padStart(6) : "     ?";
@@ -258,7 +274,7 @@ async function main() {
   console.log(sep);
 
   // Highlight steals: top-10% rarity near floor
-  const steals = filtered
+  const steals = priceFiltered
     .filter((e) => e.rank != null && totalSupply && e.rank <= totalSupply * 0.1)
     .sort((a, b) => a.priceEth - b.priceEth);
 
@@ -272,7 +288,8 @@ async function main() {
   }
 
   if (nextCursor) {
-    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor)`);
+    const premiumFlag = args.maxPremium != null ? ` --max-premium ${args.maxPremium}` : "";
+    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor${premiumFlag})`);
   }
 
   console.log();

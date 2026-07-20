@@ -448,13 +448,15 @@ JSON for agents: `node tools/collection-search.mjs ape --min-floor 1 --max-floor
 "Is there a rare token slipping through near floor?" — `snipe` scans the cheapest listings, enriches each token with OpenSea rarity rank, and flags top-rarity candidates priced close to the floor.
 
 ```
-$ node tools/snipe.mjs normies --limit 20 --pct 10
-$ node tools/snipe.mjs pudgypenguins --min-rank 500 --json
+$ node tools/snipe.mjs normies --limit 20 --pct 10 --max-premium 25
+$ node tools/snipe.mjs pudgypenguins --min-rank 500 --max-premium 15 --json
 ```
 
-Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--cursor TOKEN`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--max-premium PCT` (only listings at or below PCT above floor), `--cursor TOKEN`, `--chain <name>`, `--json`.
 
-JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`; resume the next cheapest-listings page without re-enriching page 1:
+`--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves.
+
+JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`/`filters.maxPremium`; resume the next cheapest-listings page without re-enriching page 1:
 ```
 $ node tools/snipe.mjs normies --limit 20 --json
 $ node tools/snipe.mjs normies --limit 20 --cursor "$NEXT_CURSOR" --json
