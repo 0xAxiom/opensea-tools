@@ -12,8 +12,11 @@
 //
 // Flags:
 //   --chain <name>   chain to query (default: ethereum; also base, polygon)
-//   --limit N        max events to fetch (default 30, max 150)
+//   --limit N        max events to fetch after client-side filters (default 30, max 150)
 //   --type <type>    filter: sale | order | transfer | cancel (default: all)
+//   --min-eth N      only show priced events at or above N ETH/WETH
+//   --max-eth N      only show priced events at or below N ETH/WETH
+//   --wallet <addr>  only show events involving this wallet as buyer/seller/maker/from/to
 //   --cursor <token> resume from a prior JSON nextCursor
 //   --json           machine-readable JSON output
 
@@ -45,12 +48,28 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--cursor TOKEN] [--json]\n` +
+    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--min-eth N] [--max-eth N] [--wallet 0x...] [--cursor TOKEN] [--json]\n` +
       `       token-events normies 1234\n` +
       `       token-events pudgypenguins 8348 --limit 50 --json\n` +
-      `       token-events normies 1234 --cursor <nextCursor> --json\n`,
+      `       token-events normies 1234 --type sale --min-eth 0.25 --json\n` +
+      `       token-events normies 1234 --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n` +
+      `       token-events normies 1234 --cursor <nextCursor> --json\n\n` +
+      `  --min-eth / --max-eth filter priced ETH/WETH events; unpriced transfers/orders are excluded when set\n` +
+      `  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n`,
   );
   process.exit(msg ? 1 : 0);
+}
+
+function parseEthAmount(raw, flagName) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  return n;
+}
+
+function parseWallet(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(value)) usage("--wallet must be a 20-byte EVM address");
+  return value;
 }
 
 function parseArgs(argv) {
@@ -60,6 +79,9 @@ function parseArgs(argv) {
     chain: "ethereum",
     limit: 30,
     type: null,
+    minEth: null,
+    maxEth: null,
+    wallet: null,
     cursor: null,
     json: false,
   };
@@ -70,11 +92,17 @@ function parseArgs(argv) {
     else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
     else if (a === "--limit") { args.limit = Math.min(150, Math.max(1, parseInt(argv[++i] ?? "30", 10))); }
     else if (a === "--type") { args.type = argv[++i]; }
+    else if (a === "--min-eth") { args.minEth = parseEthAmount(argv[++i], "--min-eth"); }
+    else if (a === "--max-eth") { args.maxEth = parseEthAmount(argv[++i], "--max-eth"); }
+    else if (a === "--wallet") { args.wallet = parseWallet(argv[++i]); }
     else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
     else if (!args.tokenId) { args.tokenId = a; }
     i++;
+  }
+  if (args.minEth != null && args.maxEth != null && args.minEth > args.maxEth) {
+    usage("--min-eth cannot be greater than --max-eth");
   }
   return args;
 }
@@ -138,14 +166,24 @@ async function fetchContractAddress(slug, chain, apiKey) {
   return { contract, colName: col.name ?? slug };
 }
 
-async function fetchEvents(contract, tokenId, chain, apiKey, limit, eventType, startCursor = null) {
-  const pageSize = Math.min(limit, 50);
+async function fetchEvents(contract, tokenId, chain, apiKey, options = {}) {
+  const {
+    limit,
+    eventType,
+    startCursor = null,
+    minEth = null,
+    maxEth = null,
+    wallet = null,
+  } = options;
+  const hasClientFilters = minEth != null || maxEth != null || wallet != null;
+  const pageSize = hasClientFilters ? 50 : Math.min(limit, 50);
   const params = { limit: pageSize, ...(eventType ? { event_type: eventType } : {}) };
-  let events = [];
+  const filtered = [];
   let cursor = startCursor;
   let pagesFetched = 0;
+  let rawEventsScanned = 0;
 
-  while (events.length < limit) {
+  while (filtered.length < limit) {
     const queryParams = { ...params, ...(cursor ? { next: cursor } : {}) };
     const data = await osGet(
       `/events/chain/${chain}/contract/${contract}/nfts/${tokenId}`,
@@ -154,12 +192,20 @@ async function fetchEvents(contract, tokenId, chain, apiKey, limit, eventType, s
     );
     const batch = data.asset_events ?? [];
     pagesFetched++;
-    events = events.concat(batch);
+    rawEventsScanned += batch.length;
+    for (const ev of batch) {
+      const normalized = normalizeEvent(ev);
+      if (matchesClientFilters(normalized, { minEth, maxEth, wallet })) {
+        filtered.push(normalized);
+        if (filtered.length >= limit) break;
+      }
+    }
     cursor = data.next ?? null;
     if (!cursor || batch.length === 0) break;
+    if (!hasClientFilters && filtered.length >= limit) break;
   }
 
-  return { events: events.slice(0, limit), nextCursor: cursor, pagesFetched };
+  return { events: filtered.slice(0, limit), nextCursor: cursor, pagesFetched, rawEventsScanned };
 }
 
 function classifyEvent(ev) {
@@ -214,6 +260,23 @@ function normalizeEvent(ev) {
   };
 }
 
+function eventInvolvesWallet(ev, wallet) {
+  if (!wallet) return true;
+  const addresses = [ev.seller, ev.buyer, ev.raw?.maker, ev.raw?.from_address, ev.raw?.to_address];
+  return addresses.some((addr) => String(addr ?? "").toLowerCase() === wallet);
+}
+
+function matchesClientFilters(ev, filters) {
+  if (filters.wallet && !eventInvolvesWallet(ev, filters.wallet)) return false;
+  if (filters.minEth != null || filters.maxEth != null) {
+    const eth = ev.price?.eth;
+    if (eth == null) return false;
+    if (filters.minEth != null && eth < filters.minEth) return false;
+    if (filters.maxEth != null && eth > filters.maxEth) return false;
+  }
+  return true;
+}
+
 function buildSummary(normalized) {
   const sales = normalized.filter((e) => e.kind === "sale");
   const lastSale = sales[0] ?? null; // API returns newest first
@@ -246,7 +309,7 @@ function renderHuman(slug, tokenId, chain, colName, events, summary, pageInfo = 
   if (summary.currentOwner) {
     lines.push(`current owner: ${shortAddr(summary.currentOwner)}`);
   }
-  lines.push(`events shown:  ${events.length}${pageInfo.pagesFetched ? `  •  pages: ${pageInfo.pagesFetched}` : ""}`);
+  lines.push(`events shown:  ${events.length}${pageInfo.pagesFetched ? `  •  pages: ${pageInfo.pagesFetched}` : ""}${pageInfo.rawEventsScanned ? `  •  scanned: ${pageInfo.rawEventsScanned}` : ""}`);
   if (pageInfo.nextCursor) {
     lines.push(`next page:     available in JSON as nextCursor (resume with --cursor)`);
   }
@@ -291,11 +354,15 @@ async function main() {
   process.stderr.write(`token-events  •  ${args.slug} #${args.tokenId}  •  fetching…\n`);
 
   const { contract, colName } = await fetchContractAddress(args.slug, args.chain, apiKey);
-  const page = await fetchEvents(
-    contract, args.tokenId, args.chain, apiKey, args.limit, args.type, args.cursor,
-  );
-  const rawEvents = page.events;
-  const normalized = rawEvents.map(normalizeEvent);
+  const page = await fetchEvents(contract, args.tokenId, args.chain, apiKey, {
+    limit: args.limit,
+    eventType: args.type,
+    startCursor: args.cursor,
+    minEth: args.minEth,
+    maxEth: args.maxEth,
+    wallet: args.wallet,
+  });
+  const normalized = page.events;
   const summary = buildSummary(normalized);
 
   if (args.json) {
@@ -309,10 +376,14 @@ async function main() {
           contract,
           filters: {
             type: args.type,
+            minEth: args.minEth,
+            maxEth: args.maxEth,
+            wallet: args.wallet,
             cursor: args.cursor,
             limit: args.limit,
           },
           pagesFetched: page.pagesFetched,
+          rawEventsScanned: page.rawEventsScanned,
           nextCursor: page.nextCursor,
           summary: {
             totalSales: summary.totalSales,
