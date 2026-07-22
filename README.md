@@ -494,7 +494,7 @@ $ node tools/collection-activity.mjs pudgypenguins --type listing,item_offer --s
 $ node tools/collection-activity.mjs normies --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --pages 10 --json
 ```
 
-Flags: `--limit N` (default 40, max 200), `--pages N` (default 5, max 20; cap API pages after client-side filters), `--cursor TOKEN` (resume from JSON `nextCursor`), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--wallet 0x...` (only events involving the address as buyer/seller/maker/from/to), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 40, max 200), `--pages N` (default 5, max 20; cap API pages after client-side filters), `--cursor TOKEN` (resume from JSON `nextCursor`), `--type <types>` (comma-separated; top-level: `sale`, `order`, `transfer`; or order sub-types: `listing`, `item_offer`, `collection_offer`, `trait_offer`), `--wallet 0x...` (only events involving the address as buyer/seller/maker/from/to), `--since <window>` (relative window like `30m`, `6h`, `2d`), `--min-eth N`, `--max-eth N`, `--sort newest|oldest` (default newest), `--chain <name>`, `--json`.
 
 JSON output includes `filters.wallet`, `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, `typeCounts`, `saleVolume`, and the full `events` array with `type`, `orderType`, `displayType`, `ts`, `tokenId`, `tokenName`, `price`, `from`, `to`, `osUrl`. When a sparse filter hits the page cap, feed `nextCursor` back through `--cursor` to continue without widening the scan.
 

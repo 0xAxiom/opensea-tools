@@ -25,6 +25,7 @@
 //   --max-eth N          only show priced events at or below N ETH
 //   --since <window>     only show events newer than a relative window (e.g. 30m, 6h, 2d)
 //   --wallet <address>   only show events where this wallet is buyer/seller/maker/from/to
+//   --sort newest|oldest sort filtered events by timestamp (default: newest)
 //   --cursor <token>     resume from a prior JSON nextCursor/page cap
 //   --json               machine-readable output
 
@@ -65,7 +66,7 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--wallet 0x...] [--cursor TOKEN] [--json]\n" +
+    "usage: collection-activity <slug> [--limit 40] [--pages 5] [--type sale,order] [--chain ethereum] [--min-eth N] [--max-eth N] [--since 6h] [--wallet 0x...] [--sort newest|oldest] [--cursor TOKEN] [--json]\n" +
       "       collection-activity normies\n" +
       "       collection-activity pudgypenguins --type sale --since 24h --min-eth 1 --limit 100 --json\n" +
       "       collection-activity normies --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n" +
@@ -75,6 +76,7 @@ function usage(msg) {
       "  --pages caps API pagination after filters; raise it for sparse filters\n" +
       "  --cursor resumes from JSON nextCursor when a filtered scan hits its page cap\n" +
       "  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n" +
+      "  --sort newest|oldest controls the filtered event order (default: newest)\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
       "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
@@ -126,6 +128,7 @@ function parseArgs(argv) {
     maxEth: null,
     since: null,
     wallet: null,
+    sort: "newest",
     cursor: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -138,6 +141,10 @@ function parseArgs(argv) {
     else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
     else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
     else if (a === "--wallet" && argv[i + 1]) args.wallet = parseWallet(argv[++i]);
+    else if (a === "--sort" && argv[i + 1]) {
+      args.sort = argv[++i].toLowerCase();
+      if (!["newest", "oldest"].includes(args.sort)) usage("--sort must be newest or oldest");
+    }
     else if (a === "--limit" && argv[i + 1]) {
       args.limit = parsePositiveInt(argv[++i], "--limit", 200);
     } else if (a === "--pages" && argv[i + 1]) {
@@ -306,6 +313,13 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
   return { events, pagesScanned, stoppedByPageLimit, nextCursor: cursor };
 }
 
+function sortEvents(events, direction) {
+  return [...events].sort((a, b) => {
+    const delta = (b.ts || 0) - (a.ts || 0);
+    return direction === "oldest" ? -delta : delta;
+  });
+}
+
 // -- formatting ---------------------------------------------------------------
 
 function timeAgo(unixTs) {
@@ -369,7 +383,8 @@ async function main() {
     fetchCollectionName(args.slug, key),
     fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor),
   ]);
-  const { events, pagesScanned, stoppedByPageLimit, nextCursor } = activity;
+  const { pagesScanned, stoppedByPageLimit, nextCursor } = activity;
+  const events = sortEvents(activity.events, args.sort);
 
   // -- JSON output -------------------------------------------------------------
   if (args.json) {
@@ -395,6 +410,7 @@ async function main() {
           since: args.since?.label ?? null,
           afterTs: args.since?.afterTs ?? null,
           wallet: args.wallet,
+          sort: args.sort,
           cursor: args.cursor,
           pages: args.pages,
         },
