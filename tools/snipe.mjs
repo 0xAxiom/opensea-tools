@@ -6,7 +6,7 @@
 // The "steal score" = how underpriced a token is relative to its rarity tier.
 //
 // usage:
-//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--cursor TOKEN] [--chain ethereum] [--json]
+//   node snipe.mjs <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--max-price ETH] [--cursor TOKEN] [--chain ethereum] [--json]
 //   node snipe.mjs normies
 //   node snipe.mjs pudgypenguins --limit 30 --min-rank 500
 //   node snipe.mjs normies --pct 10 --max-premium 25   # top-10% rarity near floor
@@ -16,6 +16,7 @@
 //   --min-rank N    only show tokens with rarity rank <= N
 //   --pct N         only show tokens in top N% of supply by rarity (overrides --min-rank)
 //   --max-premium PCT only show listings at or below PCT above floor (requires live floor)
+//   --max-price ETH only show listings at or below an absolute ETH budget
 //   --cursor TOKEN  resume from JSON nextCursor for deeper listing scans
 //   --chain <name>  chain to query (default: ethereum)
 //   --json          machine-readable JSON output
@@ -45,7 +46,7 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--cursor TOKEN] [--chain ethereum] [--json]\n` +
+    `usage: snipe <slug> [--limit 20] [--min-rank N] [--pct N] [--max-premium PCT] [--max-price ETH] [--cursor TOKEN] [--chain ethereum] [--json]\n` +
       `       snipe normies\n` +
       `       snipe pudgypenguins --limit 30 --min-rank 500\n` +
       `       snipe normies --pct 10 --max-premium 25\n`,
@@ -60,7 +61,7 @@ function parseNonNegativeNumber(raw, flagName) {
 }
 
 function parseArgs(argv) {
-  const args = { slug: null, limit: 20, minRank: null, pct: null, maxPremium: null, cursor: null, chain: "ethereum", json: false };
+  const args = { slug: null, limit: 20, minRank: null, pct: null, maxPremium: null, maxPrice: null, cursor: null, chain: "ethereum", json: false };
   let i = 0;
   while (i < argv.length) {
     const a = argv[i];
@@ -71,6 +72,7 @@ function parseArgs(argv) {
     else if (a === "--min-rank") { args.minRank = parseInt(argv[++i], 10); }
     else if (a === "--pct") { args.pct = parseFloat(argv[++i]); }
     else if (a === "--max-premium") { args.maxPremium = parseNonNegativeNumber(argv[++i], "--max-premium"); }
+    else if (a === "--max-price") { args.maxPrice = parseNonNegativeNumber(argv[++i], "--max-price"); }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
     else usage(`unexpected argument: ${a}`);
@@ -204,9 +206,11 @@ async function main() {
     ? enriched.filter((e) => e.rank != null && e.rank <= minRank)
     : enriched;
 
-  const priceFiltered = args.maxPremium != null
-    ? filtered.filter((e) => e.vsFloor != null && e.vsFloor <= args.maxPremium)
-    : filtered;
+  const priceFiltered = filtered.filter((e) => {
+    if (args.maxPremium != null && (e.vsFloor == null || e.vsFloor > args.maxPremium)) return false;
+    if (args.maxPrice != null && e.priceEth > args.maxPrice) return false;
+    return true;
+  });
 
   if (args.json) {
     process.stdout.write(
@@ -216,7 +220,7 @@ async function main() {
           chain: args.chain,
           floor,
           totalSupply,
-          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, maxPremium: args.maxPremium, cursor: args.cursor },
+          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
           listingsSeen,
           nextCursor,
           results: priceFiltered,
@@ -240,10 +244,13 @@ async function main() {
   if (args.maxPremium != null) {
     console.log(`filter: price <= floor + ${args.maxPremium}%`);
   }
+  if (args.maxPrice != null) {
+    console.log(`filter: price <= ${args.maxPrice} ETH`);
+  }
   console.log(sep);
 
   if (priceFiltered.length === 0) {
-    console.log(`(no listings match filter -- try a looser --min-rank, --pct, or --max-premium)`);
+    console.log(`(no listings match filter -- try a looser --min-rank, --pct, --max-premium, or --max-price)`);
     console.log(sep);
     return;
   }
@@ -289,7 +296,8 @@ async function main() {
 
   if (nextCursor) {
     const premiumFlag = args.maxPremium != null ? ` --max-premium ${args.maxPremium}` : "";
-    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor${premiumFlag})`);
+    const maxPriceFlag = args.maxPrice != null ? ` --max-price ${args.maxPrice}` : "";
+    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor${premiumFlag}${maxPriceFlag})`);
   }
 
   console.log();

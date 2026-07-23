@@ -451,14 +451,14 @@ JSON for agents: `node tools/collection-search.mjs ape --min-floor 1 --max-floor
 
 ```
 $ node tools/snipe.mjs normies --limit 20 --pct 10 --max-premium 25
-$ node tools/snipe.mjs pudgypenguins --min-rank 500 --max-premium 15 --json
+$ node tools/snipe.mjs pudgypenguins --min-rank 500 --max-premium 15 --max-price 5 --json
 ```
 
-Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--max-premium PCT` (only listings at or below PCT above floor), `--cursor TOKEN`, `--chain <name>`, `--json`.
+Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--max-premium PCT` (only listings at or below PCT above floor), `--max-price ETH` (absolute ETH budget ceiling), `--cursor TOKEN`, `--chain <name>`, `--json`.
 
-`--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves.
+`--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves. `--max-price` adds a hard budget gate for agents that cannot chase rare-but-expensive tokens even when the floor premium looks sane.
 
-JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`/`filters.maxPremium`; resume the next cheapest-listings page without re-enriching page 1:
+JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`/`filters.maxPremium`/`filters.maxPrice`; resume the next cheapest-listings page without re-enriching page 1:
 ```
 $ node tools/snipe.mjs normies --limit 20 --json
 $ node tools/snipe.mjs normies --limit 20 --cursor "$NEXT_CURSOR" --json
