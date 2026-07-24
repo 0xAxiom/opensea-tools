@@ -8,7 +8,7 @@
 // usage:
 //   node collection-stats.mjs <slug>
 //   node collection-stats.mjs <slug> --json
-//   node collection-stats.mjs pudgypenguins azuki --json   # multi-collection compare
+//   node collection-stats.mjs pudgypenguins azuki --sort floor --json   # multi-collection compare
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -16,6 +16,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
+
+const SORT_FIELDS = {
+  floor: "floorEth",
+  volume24h: "volume24hEth",
+  volume7d: "volume7dEth",
+  volume30d: "volume30dEth",
+  owners: "owners",
+  supply: "totalSupply",
+  sales24h: "sales24h",
+  bid: "bidFloorEth",
+};
 
 function loadKey() {
   try {
@@ -35,9 +46,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|owners|supply|sales24h|bid] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
-      `       collection-stats pudgypenguins azuki boredapeyachtclub --json\n`,
+      `       collection-stats pudgypenguins azuki boredapeyachtclub --sort volume7d --json\n` +
+      `       collection-stats normies pudgypenguins --sort floor --asc\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -45,12 +57,24 @@ function usage(msg) {
 function parseArgs(argv) {
   const slugs = [];
   let json = false;
-  for (const a of argv) {
+  let sort = null;
+  let sortDir = "desc";
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     if (a === "--json") json = true;
+    else if (a === "--asc") sortDir = "asc";
+    else if (a === "--desc") sortDir = "desc";
+    else if (a === "--sort") {
+      const key = argv[++i];
+      if (!key) usage("--sort requires a field");
+      if (!SORT_FIELDS[key]) usage(`unknown --sort field: ${key}`);
+      sort = key;
+    }
     else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
     else slugs.push(a);
   }
-  return { slugs, json };
+  return { slugs, json, sort, sortDir };
 }
 
 async function osGet(path, apiKey) {
@@ -169,17 +193,41 @@ function renderHuman(s) {
   return lines.join("\n");
 }
 
+function compareStats(a, b, sort, sortDir) {
+  if (!sort) return 0;
+  const field = SORT_FIELDS[sort];
+  const av = a[field];
+  const bv = b[field];
+  const aMissing = av == null || Number.isNaN(av);
+  const bMissing = bv == null || Number.isNaN(bv);
+  if (aMissing && bMissing) return a.slug.localeCompare(b.slug);
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  const delta = Number(av) - Number(bv);
+  if (delta === 0) return a.slug.localeCompare(b.slug);
+  return sortDir === "asc" ? delta : -delta;
+}
+
 async function main() {
-  const { slugs, json } = parseArgs(process.argv.slice(2));
+  const { slugs, json, sort, sortDir } = parseArgs(process.argv.slice(2));
   if (slugs.length === 0) usage("need at least one <slug>");
 
   const apiKey = loadKey();
 
-  const results = await Promise.all(slugs.map((slug) => fetchStats(slug, apiKey)));
+  const results = (await Promise.all(slugs.map((slug) => fetchStats(slug, apiKey))))
+    .sort((a, b) => compareStats(a, b, sort, sortDir));
 
   if (json) {
-    process.stdout.write(JSON.stringify(results.length === 1 ? results[0] : results, null, 2) + "\n");
+    const payload = results.length === 1
+      ? results[0]
+      : sort
+        ? { filters: { sort, sortDir }, collections: results }
+        : results;
+    process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
   } else {
+    if (sort && results.length > 1) {
+      process.stdout.write(`sorted by ${sort} (${sortDir})\n`);
+    }
     for (const s of results) {
       process.stdout.write(renderHuman(s) + "\n");
     }

@@ -166,7 +166,9 @@ top bids:    no bids
 ─────────────────────────────────────────────────────
 ```
 
-Compare multiple collections: `node tools/collection-stats.mjs pudgypenguins azuki --json`
+Compare multiple collections: `node tools/collection-stats.mjs pudgypenguins azuki --sort volume7d --json`
+
+Flags: `--json`, `--sort floor|volume24h|volume7d|volume30d|owners|supply|sales24h|bid`, `--asc` / `--desc` (default desc). Multi-collection JSON preserves the legacy array shape unless `--sort` is used; sorted JSON returns `{ filters, collections }` so agents can verify the ranking they requested.
 
 ### sweep-quote
 
