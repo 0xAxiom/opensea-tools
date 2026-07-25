@@ -9,6 +9,7 @@
 // usage:
 //   node listing-depth.mjs <slug>
 //   node listing-depth.mjs <slug> --bands 5 --chain base
+//   node listing-depth.mjs <slug> --max-eth 1.5 --json
 //   node listing-depth.mjs <slug> --cursor <nextCursor> --json
 //   node listing-depth.mjs pudgypenguins --bands 8
 
@@ -48,9 +49,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: listing-depth <slug> [--bands N] [--pages N] [--cursor TOKEN] [--chain <name>] [--json]\n` +
+    `usage: listing-depth <slug> [--bands N] [--pages N] [--cursor TOKEN] [--max-eth N] [--chain <name>] [--json]\n` +
       `       listing-depth normies\n` +
       `       listing-depth pudgypenguins --bands 8 --json\n` +
+      `       listing-depth normies --max-eth 1.5 --json\n` +
       `       listing-depth normies --cursor <nextCursor> --json\n` +
       `       listing-depth some-base-nft --chain base\n` +
       `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
@@ -63,6 +65,7 @@ function parseArgs(argv) {
   let bands = 10;
   let maxPages = 20;
   let cursor = null;
+  let maxEth = null;
   let chain = "ethereum";
   let json = false;
   for (let i = 0; i < argv.length; i++) {
@@ -71,6 +74,7 @@ function parseArgs(argv) {
     else if (a === "--bands") bands = parseInt(argv[++i], 10);
     else if (a === "--pages") maxPages = parseInt(argv[++i], 10);
     else if (a === "--cursor") cursor = argv[++i] ?? null;
+    else if (a === "--max-eth") maxEth = Number.parseFloat(argv[++i]);
     else if (a === "--chain") chain = argv[++i]?.toLowerCase();
     else if (a === "-h" || a === "--help") usage();
     else if (slug === null) slug = a;
@@ -79,9 +83,10 @@ function parseArgs(argv) {
   if (!slug) usage("need <slug>");
   if (!Number.isFinite(bands) || bands < 1 || bands > 50) usage("--bands must be 1-50");
   if (!Number.isFinite(maxPages) || maxPages < 1) usage("--pages must be >= 1");
+  if (maxEth !== null && (!Number.isFinite(maxEth) || maxEth <= 0)) usage("--max-eth must be a positive number");
   if (cursor === "") usage("--cursor requires a token");
   if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
-  return { slug, bands, maxPages, cursor, chain, json };
+  return { slug, bands, maxPages, cursor, maxEth, chain, json };
 }
 
 function weiToEth(wei) {
@@ -127,7 +132,7 @@ async function fetchPage(slug, apiKey, cursor) {
   return res.json();
 }
 
-async function fetchDepth(slug, apiKey, weth, maxPages, startCursor) {
+async function fetchDepth(slug, apiKey, weth, maxPages, startCursor, maxEth) {
   const seen = new Map(); // tokenId -> lowestWei (dedupe per token)
   let cursor = startCursor || "";
   let pages = 0;
@@ -149,37 +154,50 @@ async function fetchDepth(slug, apiKey, weth, maxPages, startCursor) {
     if (!cursor) break;
   }
 
-  const prices = [];
+  const rawPrices = [];
   for (const wei of seen.values()) {
-    prices.push(weiToEth(wei));
+    rawPrices.push(weiToEth(wei));
   }
-  prices.sort((a, b) => a - b);
+  rawPrices.sort((a, b) => a - b);
+  const prices = maxEth === null ? rawPrices : rawPrices.filter((p) => p <= maxEth);
 
   return {
     prices,
     pagesScanned: pages,
     uniqueTokens: prices.length,
+    listingsScanned: rawPrices.length,
+    maxEth,
+    filteredOutAboveMaxEth: rawPrices.length - prices.length,
     nextCursor: cursor || null,
     stoppedByPageLimit: Boolean(cursor && pages >= maxPages),
   };
 }
 
-function buildBands(prices, numBands) {
+function buildBands(prices, numBands, maxEth = null) {
   if (prices.length === 0) return [];
   const floor = prices[0];
   const step = 0.10; // 10% increment per band
   const bands = [];
   for (let i = 0; i < numBands; i++) {
     const lo = floor * (1 + i * step);
-    const hi = floor * (1 + (i + 1) * step);
-    const items = prices.filter((p) => p >= lo * 0.9999 && p < hi * 0.9999);
+    const rawHi = floor * (1 + (i + 1) * step);
+    if (maxEth !== null && lo > maxEth * 1.0001) break;
+    const hi = maxEth === null ? rawHi : Math.min(rawHi, maxEth);
+    const upperIncludesCeiling = maxEth !== null && rawHi >= maxEth;
+    const items = prices.filter((p) => (
+      p >= lo * 0.9999 && (upperIncludesCeiling ? p <= hi * 1.0001 : p < hi * 0.9999)
+    ));
     bands.push({ lo, hi, count: items.length });
+    if (upperIncludesCeiling) break;
   }
-  // Overflow band: anything above top band ceiling
-  const cutoff = floor * (1 + numBands * step);
-  const overflow = prices.filter((p) => p >= cutoff * 0.9999);
-  if (overflow.length > 0) {
-    bands.push({ lo: cutoff, hi: null, count: overflow.length });
+  // Overflow band: anything above top band ceiling. Suppressed under --max-eth because
+  // those listings are deliberately outside the actionable buy ceiling.
+  if (maxEth === null) {
+    const cutoff = floor * (1 + numBands * step);
+    const overflow = prices.filter((p) => p >= cutoff * 0.9999);
+    if (overflow.length > 0) {
+      bands.push({ lo: cutoff, hi: null, count: overflow.length });
+    }
   }
   return bands;
 }
@@ -191,15 +209,17 @@ function bar(count, max, width = 20) {
 }
 
 function renderHuman(slug, chain, result, numBands) {
-  const { prices, pagesScanned, uniqueTokens, nextCursor } = result;
+  const { prices, pagesScanned, uniqueTokens, nextCursor, listingsScanned, maxEth, filteredOutAboveMaxEth } = result;
   if (prices.length === 0) {
-    return `listing-depth  •  ${slug}  •  no active listings found`;
+    return maxEth === null
+      ? `listing-depth  •  ${slug}  •  no active listings found`
+      : `listing-depth  •  ${slug}  •  no active listings at or below ${maxEth} ETH (${listingsScanned} scanned)`;
   }
 
   const floor = prices[0];
   const median = prices[Math.floor(prices.length / 2)];
   const top = prices[prices.length - 1];
-  const bands = buildBands(prices, numBands);
+  const bands = buildBands(prices, numBands, maxEth);
   const maxCount = Math.max(...bands.map((b) => b.count));
 
   // Find first zero-count gap between non-empty bands
@@ -216,6 +236,7 @@ function renderHuman(slug, chain, result, numBands) {
     `listing-depth  •  ${slug}  •  ${chain}`,
     `─────────────────────────────────────────────────────────────────`,
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
+    maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
     firstGapAt
@@ -245,22 +266,24 @@ function renderHuman(slug, chain, result, numBands) {
 }
 
 async function main() {
-  const { slug, bands, maxPages, cursor, chain, json } = parseArgs(process.argv.slice(2));
+  const { slug, bands, maxPages, cursor, maxEth, chain, json } = parseArgs(process.argv.slice(2));
   const weth = WETH_BY_CHAIN[chain];
   const apiKey = loadKey();
 
-  const result = await fetchDepth(slug, apiKey, weth, maxPages, cursor);
+  const result = await fetchDepth(slug, apiKey, weth, maxPages, cursor, maxEth);
 
   if (json) {
-    const bandData = buildBands(result.prices, bands);
+    const bandData = buildBands(result.prices, bands, maxEth);
     process.stdout.write(
       JSON.stringify(
         {
           slug,
           chain,
-          filters: { bands, pages: maxPages, cursor },
+          filters: { bands, pages: maxPages, cursor, maxEth },
           floor: result.prices[0] ?? null,
           uniqueTokens: result.uniqueTokens,
+          listingsScanned: result.listingsScanned,
+          filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
           pagesScanned: result.pagesScanned,
           nextCursor: result.nextCursor,
           stoppedByPageLimit: result.stoppedByPageLimit,
