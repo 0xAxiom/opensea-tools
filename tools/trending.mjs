@@ -7,10 +7,11 @@
 // count, and 24h-vs-period-average momentum.
 //
 // usage:
-//   node trending.mjs [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--json]
+//   node trending.mjs [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--min-volume ETH] [--json]
 //   node trending.mjs
 //   node trending.mjs --period 1d --limit 10
 //   node trending.mjs --chain base --limit 20 --max-floor 0.1 --json
+//   node trending.mjs --period 7d --min-volume 100 --json
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -44,10 +45,11 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: trending [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--json]\n` +
+    `usage: trending [--period 1d|7d|30d] [--limit N] [--chain <chain>] [--min-floor ETH] [--max-floor ETH] [--min-volume ETH] [--json]\n` +
       `       trending                          # top 15 by 7d vol, ethereum\n` +
       `       trending --period 1d --limit 10   # hottest 10 by 24h vol\n` +
-      `       trending --chain base --max-floor 0.1 --json\n`,
+      `       trending --chain base --max-floor 0.1 --json\n` +
+      `       trending --period 7d --min-volume 100 --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -65,6 +67,7 @@ function parseArgs(argv) {
   let chain = "ethereum";
   let minFloor = null;
   let maxFloor = null;
+  let minVolume = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -86,6 +89,8 @@ function parseArgs(argv) {
       minFloor = parseEthFlag("--min-floor", argv[++i]);
     } else if (a === "--max-floor") {
       maxFloor = parseEthFlag("--max-floor", argv[++i]);
+    } else if (a === "--min-volume") {
+      minVolume = parseEthFlag("--min-volume", argv[++i]);
     } else if (a === "-h" || a === "--help") {
       usage();
     } else {
@@ -97,7 +102,7 @@ function parseArgs(argv) {
     usage("--min-floor cannot be greater than --max-floor");
   }
 
-  return { period, limit, chain, minFloor, maxFloor, json };
+  return { period, limit, chain, minFloor, maxFloor, minVolume, json };
 }
 
 async function osGet(path, apiKey) {
@@ -167,16 +172,17 @@ function pad(s, len, right = false) {
 }
 
 async function main() {
-  const { period, limit, chain, minFloor, maxFloor, json: jsonMode } = parseArgs(process.argv.slice(2));
+  const { period, limit, chain, minFloor, maxFloor, minVolume, json: jsonMode } = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
 
-  const floorLabel = [
+  const filterLabel = [
     minFloor != null ? `floor >= ${minFloor} ETH` : null,
     maxFloor != null ? `floor <= ${maxFloor} ETH` : null,
+    minVolume != null ? `${period} volume >= ${minVolume} ETH` : null,
   ].filter(Boolean).join("  *  ");
 
   process.stderr.write(
-    `trending  *  ${chain}  *  top ${limit} by ${period} volume${floorLabel ? `  *  ${floorLabel}` : ""}  *  fetching...\r`,
+    `trending  *  ${chain}  *  top ${limit} by ${period} volume${filterLabel ? `  *  ${filterLabel}` : ""}  *  fetching...\r`,
   );
 
   const orderBy = PERIOD_KEY[period];
@@ -204,9 +210,14 @@ async function main() {
 
   process.stderr.write(`${" ".repeat(70)}\r`);
 
+  const volKey = { "1d": "volume_1d", "7d": "volume_7d", "30d": "volume_30d" }[period];
+  const salesKey = { "1d": "sales_1d", "7d": "sales_7d", "30d": "sales_30d" }[period];
+  const periodLabel = { "1d": "24h vol", "7d": "7d vol ", "30d": "30d vol" }[period];
+
   const rows = results
     .filter((r) => minFloor == null || (r.floor != null && r.floor >= minFloor))
     .filter((r) => maxFloor == null || (r.floor != null && r.floor <= maxFloor))
+    .filter((r) => minVolume == null || (r[volKey] != null && r[volKey] >= minVolume))
     .map((r, idx) => ({
       rank: idx + 1,
       ...r,
@@ -218,12 +229,8 @@ async function main() {
     return;
   }
 
-  const volKey = { "1d": "volume_1d", "7d": "volume_7d", "30d": "volume_30d" }[period];
-  const salesKey = { "1d": "sales_1d", "7d": "sales_7d", "30d": "sales_30d" }[period];
-  const periodLabel = { "1d": "24h vol", "7d": "7d vol ", "30d": "30d vol" }[period];
-
   const SEP = "-".repeat(88);
-  console.log(`\ntrending  *  ${chain}  *  top ${rows.length} by ${period} volume${floorLabel ? `  *  ${floorLabel}` : ""}`);
+  console.log(`\ntrending  *  ${chain}  *  top ${rows.length} by ${period} volume${filterLabel ? `  *  ${filterLabel}` : ""}`);
   console.log(SEP);
   console.log(
     `${pad("#", 3)}  ${pad("collection", 28)}  ${pad("floor (ETH)", 11, true)}  ${pad(periodLabel, 13, true)}  ${pad("sales", 6, true)}  24h vs avg`,

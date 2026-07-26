@@ -406,11 +406,11 @@ trendings  *  ethereum  *  top 8 by 7d volume
 24h momentum vs 7d daily avg  |  ^^ >+50%  ^ +10-50%  -> flat  v -50%  vv <-50%
 ```
 
-Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum), `--min-floor ETH`, `--max-floor ETH`, `--json`.
-
-Floor filters run after each candidate is enriched with live collection stats, so use a larger `--limit` when hunting for cheap or premium movers inside a sparse band.
+Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum), `--min-floor ETH`, `--max-floor ETH`, `--min-volume ETH`, `--json`.
+Floor filters and `--min-volume` run after each candidate is enriched with live collection stats, so use a larger `--limit` when hunting for cheap, premium, or high-liquidity movers inside a sparse band.
 
 JSON for agents: `node tools/trending.mjs --period 1d --limit 50 --max-floor 0.1 --json`
+Liquidity-gated scan: `node tools/trending.mjs --period 7d --limit 100 --min-volume 50 --json`
 
 ### collection-search
 
