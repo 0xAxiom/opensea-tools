@@ -5,10 +5,10 @@
 // Complements collection-stats (static snapshot) with real transaction data.
 //
 // usage:
-//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--json]
+//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]
 //   node recent-sales.mjs normies
 //   node recent-sales.mjs pudgypenguins --limit 50 --json
-//   node recent-sales.mjs normies --min-price 0.3 --max-price 0.6 --json
+//   node recent-sales.mjs normies --min-price 0.3 --max-price 0.6 --since 24h --json
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -37,13 +37,29 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--json]\n` +
+    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]\n` +
       `       recent-sales normies\n` +
       `       recent-sales pudgypenguins --limit 50\n` +
-      `       recent-sales normies --min-price 0.3 --max-price 0.6 --json\n` +
-      `       recent-sales normies --cursor <nextCursor> --json\n`,
+      `       recent-sales normies --min-price 0.3 --max-price 0.6 --since 24h --json\n` +
+      `       recent-sales normies --cursor <nextCursor> --json\n` +
+      `       --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n`,
   );
   process.exit(msg ? 1 : 0);
+}
+
+function parseSinceWindow(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  const match = value.match(/^(\d+(?:\.\d+)?)([smhd])$/);
+  if (!match) usage("--since must be a relative window like 30m, 6h, or 2d");
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) usage("--since must be greater than zero");
+  const unitSeconds = { s: 1, m: 60, h: 3600, d: 86400 }[match[2]];
+  const seconds = Math.floor(amount * unitSeconds);
+  return {
+    label: value,
+    seconds,
+    afterTs: Math.floor(Date.now() / 1000) - seconds,
+  };
 }
 
 function parseArgs(argv) {
@@ -53,6 +69,7 @@ function parseArgs(argv) {
   let cursor = null;
   let minPrice = null;
   let maxPrice = null;
+  let since = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -75,6 +92,8 @@ function parseArgs(argv) {
     } else if (a === "--max-price") {
       maxPrice = parseFloat(argv[++i]);
       if (!Number.isFinite(maxPrice) || maxPrice < 0) usage("--max-price must be a non-negative ETH amount");
+    } else if (a === "--since") {
+      since = parseSinceWindow(argv[++i]);
     } else if (a === "-h" || a === "--help") usage();
     else if (!slug) slug = a;
     else usage(`unexpected argument: ${a}`);
@@ -84,7 +103,7 @@ function parseArgs(argv) {
   if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) {
     usage("--min-price cannot be greater than --max-price");
   }
-  return { slug, limit, maxPages, cursor, minPrice, maxPrice, json };
+  return { slug, limit, maxPages, cursor, minPrice, maxPrice, since, json };
 }
 
 async function osGet(path, apiKey) {
@@ -125,7 +144,8 @@ function fmt(n, dec = 4) {
   return n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
 
-function matchesPriceFilter(sale, { minPrice, maxPrice }) {
+function matchesSaleFilter(sale, { minPrice, maxPrice, afterTs }) {
+  if (afterTs !== null && sale.timestamp < afterTs) return false;
   if (minPrice === null && maxPrice === null) return true;
   if (sale.price === null || (sale.currency !== "ETH" && sale.currency !== "WETH")) return false;
   if (minPrice !== null && sale.price < minPrice) return false;
@@ -133,11 +153,12 @@ function matchesPriceFilter(sale, { minPrice, maxPrice }) {
   return true;
 }
 
-async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, priceFilters = { minPrice: null, maxPrice: null }) {
+async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, filters = { minPrice: null, maxPrice: null, afterTs: null }) {
   const sales = [];
   let cursor = startCursor;
   let pages = 0;
   let salesScanned = 0;
+  let reachedSinceBoundary = false;
 
   const perPage = 50; // OS API max per page is 50; filters may need deeper scans
 
@@ -174,12 +195,16 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, pri
         chain: ev.chain ?? "ethereum",
       };
       salesScanned++;
-      if (matchesPriceFilter(sale, priceFilters)) sales.push(sale);
+      if (filters.afterTs !== null && sale.timestamp < filters.afterTs) {
+        reachedSinceBoundary = true;
+        continue;
+      }
+      if (matchesSaleFilter(sale, filters)) sales.push(sale);
     }
 
     cursor = data.next ?? null;
     pages++;
-    if (!cursor) break;
+    if (!cursor || reachedSinceBoundary) break;
   }
 
   return {
@@ -201,7 +226,7 @@ async function resolveCollectionName(slug, apiKey) {
 }
 
 async function run() {
-  const { slug, limit, maxPages, cursor, minPrice, maxPrice, json } = parseArgs(process.argv.slice(2));
+  const { slug, limit, maxPages, cursor, minPrice, maxPrice, since, json } = parseArgs(process.argv.slice(2));
 
   const apiKey = loadKey();
 
@@ -211,7 +236,7 @@ async function run() {
 
   const [name, page] = await Promise.all([
     resolveCollectionName(slug, apiKey),
-    fetchSales(slug, limit, maxPages, apiKey, cursor, { minPrice, maxPrice }),
+    fetchSales(slug, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
   ]);
   const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit } = page;
 
@@ -220,7 +245,7 @@ async function run() {
       process.stdout.write(JSON.stringify({
         collection: slug,
         name,
-        filters: { limit, pages: maxPages, cursor, minPrice, maxPrice },
+        filters: { limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
         salesFetched: 0,
         salesScanned,
         pagesScanned,
@@ -255,7 +280,7 @@ async function run() {
         {
           collection: slug,
           name,
-          filters: { limit, pages: maxPages, cursor, minPrice, maxPrice },
+          filters: { limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
           salesFetched: sales.length,
           salesScanned,
           pagesScanned,
@@ -287,10 +312,13 @@ async function run() {
   const SEP = "─".repeat(74);
   process.stdout.write(`\nrecent-sales  •  ${name} (${slug})\n`);
   process.stdout.write(`${SEP}\n`);
-  if (minPrice !== null || maxPrice !== null) {
+  if (minPrice !== null || maxPrice !== null || since !== null) {
     const lowBound = minPrice === null ? "0" : fmt(minPrice, 4);
     const highBound = maxPrice === null ? "∞" : fmt(maxPrice, 4);
-    process.stdout.write(`price filter: ${lowBound}–${highBound} ETH  •  scanned ${salesScanned} sales\n`);
+    const filterParts = [];
+    if (minPrice !== null || maxPrice !== null) filterParts.push(`price ${lowBound}–${highBound} ETH`);
+    if (since !== null) filterParts.push(`since ${since.label}`);
+    process.stdout.write(`filters: ${filterParts.join("  •  ")}  •  scanned ${salesScanned} sales\n`);
     process.stdout.write(`${SEP}\n`);
   }
 

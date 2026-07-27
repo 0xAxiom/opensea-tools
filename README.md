@@ -106,9 +106,9 @@ token          price  seller        buyer             when
 ──────────────────────────────────────────────────────────────────────────
 ```
 
-Flags: `--limit N` (default 20), `--pages N` (max API pages to fetch, default 5), `--cursor TOKEN` (resume from JSON `nextCursor`), `--min-price ETH`, `--max-price ETH`, `--json`.
+Flags: `--limit N` (default 20), `--pages N` (max API pages to fetch, default 5), `--cursor TOKEN` (resume from JSON `nextCursor`), `--min-price ETH`, `--max-price ETH`, `--since 30m|6h|2d`, `--json`.
 
-ETH and WETH sales are treated identically in stats (same economic value, different routing). Price filters exclude non-ETH/WETH sales so budget bands stay honest. JSON includes `salesScanned`, `pagesScanned`, `stoppedByPageLimit`, and `nextCursor` so sparse or deep history scans can resume without repeating earlier pages.
+ETH and WETH sales are treated identically in stats (same economic value, different routing). Price filters exclude non-ETH/WETH sales so budget bands stay honest. `--since` stops the scan once older sales are reached and echoes both the requested window and cutoff timestamp in JSON. JSON includes `salesScanned`, `pagesScanned`, `stoppedByPageLimit`, and `nextCursor` so sparse or deep history scans can resume without repeating earlier pages.
 
 JSON for agents:
 ```
