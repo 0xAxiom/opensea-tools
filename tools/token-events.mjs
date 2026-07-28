@@ -17,6 +17,7 @@
 //   --min-eth N      only show priced events at or above N ETH/WETH
 //   --max-eth N      only show priced events at or below N ETH/WETH
 //   --wallet <addr>  only show events involving this wallet as buyer/seller/maker/from/to
+//   --since <window> only show events newer than a relative window (e.g. 30m, 6h, 2d)
 //   --cursor <token> resume from a prior JSON nextCursor
 //   --json           machine-readable JSON output
 
@@ -48,14 +49,16 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--min-eth N] [--max-eth N] [--wallet 0x...] [--cursor TOKEN] [--json]\n` +
+    `usage: token-events <slug> <tokenId> [--chain ethereum] [--limit 30] [--type sale|order|transfer|cancel] [--min-eth N] [--max-eth N] [--wallet 0x...] [--since 6h] [--cursor TOKEN] [--json]\n` +
       `       token-events normies 1234\n` +
       `       token-events pudgypenguins 8348 --limit 50 --json\n` +
       `       token-events normies 1234 --type sale --min-eth 0.25 --json\n` +
       `       token-events normies 1234 --wallet 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --json\n` +
+      `       token-events normies 1234 --type sale --since 24h --json\n` +
       `       token-events normies 1234 --cursor <nextCursor> --json\n\n` +
       `  --min-eth / --max-eth filter priced ETH/WETH events; unpriced transfers/orders are excluded when set\n` +
-      `  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n`,
+      `  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n` +
+      `  --since stops scanning once older events are reached and echoes cutoff metadata in JSON\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -72,6 +75,21 @@ function parseWallet(raw) {
   return value;
 }
 
+function parseSinceWindow(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  const match = value.match(/^(\d+(?:\.\d+)?)([smhd])$/);
+  if (!match) usage("--since must be a relative window like 30m, 6h, or 2d");
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) usage("--since must be greater than zero");
+  const unitSeconds = { s: 1, m: 60, h: 3600, d: 86400 }[match[2]];
+  const seconds = Math.floor(amount * unitSeconds);
+  return {
+    label: value,
+    seconds,
+    afterTs: Math.floor(Date.now() / 1000) - seconds,
+  };
+}
+
 function parseArgs(argv) {
   const args = {
     slug: null,
@@ -82,6 +100,7 @@ function parseArgs(argv) {
     minEth: null,
     maxEth: null,
     wallet: null,
+    since: null,
     cursor: null,
     json: false,
   };
@@ -95,6 +114,7 @@ function parseArgs(argv) {
     else if (a === "--min-eth") { args.minEth = parseEthAmount(argv[++i], "--min-eth"); }
     else if (a === "--max-eth") { args.maxEth = parseEthAmount(argv[++i], "--max-eth"); }
     else if (a === "--wallet") { args.wallet = parseWallet(argv[++i]); }
+    else if (a === "--since") { args.since = parseSinceWindow(argv[++i]); }
     else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
     else if (a === "-h" || a === "--help") usage();
     else if (!args.slug) { args.slug = a; }
@@ -174,14 +194,16 @@ async function fetchEvents(contract, tokenId, chain, apiKey, options = {}) {
     minEth = null,
     maxEth = null,
     wallet = null,
+    afterTs = null,
   } = options;
-  const hasClientFilters = minEth != null || maxEth != null || wallet != null;
+  const hasClientFilters = minEth != null || maxEth != null || wallet != null || afterTs != null;
   const pageSize = hasClientFilters ? 50 : Math.min(limit, 50);
   const params = { limit: pageSize, ...(eventType ? { event_type: eventType } : {}) };
   const filtered = [];
   let cursor = startCursor;
   let pagesFetched = 0;
   let rawEventsScanned = 0;
+  let stoppedBySince = false;
 
   while (filtered.length < limit) {
     const queryParams = { ...params, ...(cursor ? { next: cursor } : {}) };
@@ -195,6 +217,10 @@ async function fetchEvents(contract, tokenId, chain, apiKey, options = {}) {
     rawEventsScanned += batch.length;
     for (const ev of batch) {
       const normalized = normalizeEvent(ev);
+      if (afterTs != null && normalized.timestamp < afterTs) {
+        stoppedBySince = true;
+        continue;
+      }
       if (matchesClientFilters(normalized, { minEth, maxEth, wallet })) {
         filtered.push(normalized);
         if (filtered.length >= limit) break;
@@ -202,10 +228,11 @@ async function fetchEvents(contract, tokenId, chain, apiKey, options = {}) {
     }
     cursor = data.next ?? null;
     if (!cursor || batch.length === 0) break;
+    if (stoppedBySince) break;
     if (!hasClientFilters && filtered.length >= limit) break;
   }
 
-  return { events: filtered.slice(0, limit), nextCursor: cursor, pagesFetched, rawEventsScanned };
+  return { events: filtered.slice(0, limit), nextCursor: cursor, pagesFetched, rawEventsScanned, stoppedBySince };
 }
 
 function classifyEvent(ev) {
@@ -309,6 +336,9 @@ function renderHuman(slug, tokenId, chain, colName, events, summary, pageInfo = 
   if (summary.currentOwner) {
     lines.push(`current owner: ${shortAddr(summary.currentOwner)}`);
   }
+  if (pageInfo.sinceLabel) {
+    lines.push(`window:        since ${pageInfo.sinceLabel}${pageInfo.stoppedBySince ? "  •  stopped at age boundary" : ""}`);
+  }
   lines.push(`events shown:  ${events.length}${pageInfo.pagesFetched ? `  •  pages: ${pageInfo.pagesFetched}` : ""}${pageInfo.rawEventsScanned ? `  •  scanned: ${pageInfo.rawEventsScanned}` : ""}`);
   if (pageInfo.nextCursor) {
     lines.push(`next page:     available in JSON as nextCursor (resume with --cursor)`);
@@ -361,6 +391,7 @@ async function main() {
     minEth: args.minEth,
     maxEth: args.maxEth,
     wallet: args.wallet,
+    afterTs: args.since?.afterTs ?? null,
   });
   const normalized = page.events;
   const summary = buildSummary(normalized);
@@ -379,11 +410,14 @@ async function main() {
             minEth: args.minEth,
             maxEth: args.maxEth,
             wallet: args.wallet,
+            since: args.since?.label ?? null,
+            afterTs: args.since?.afterTs ?? null,
             cursor: args.cursor,
             limit: args.limit,
           },
           pagesFetched: page.pagesFetched,
           rawEventsScanned: page.rawEventsScanned,
+          stoppedBySince: page.stoppedBySince,
           nextCursor: page.nextCursor,
           summary: {
             totalSales: summary.totalSales,
@@ -409,6 +443,7 @@ async function main() {
       ) + "\n",
     );
   } else {
+    page.sinceLabel = args.since?.label ?? null;
     process.stdout.write(
       renderHuman(args.slug, args.tokenId, args.chain, colName, normalized, summary, page) + "\n",
     );

@@ -74,9 +74,9 @@ $ node tools/best-bids.mjs pudgypenguins --limit 50 --cursor "$NEXT_CURSOR" --js
 $ node tools/token-events.mjs normies 1234 --limit 10
 ```
 
-Flags: `--chain <name>` (default ethereum), `--limit N` (default 30, max 150), `--type sale|order|transfer|cancel`, `--min-eth N`, `--max-eth N`, `--wallet 0x...`, `--cursor TOKEN`, `--json`.
+Flags: `--chain <name>` (default ethereum), `--limit N` (default 30, max 150), `--type sale|order|transfer|cancel`, `--min-eth N`, `--max-eth N`, `--wallet 0x...`, `--since 30m|6h|2d`, `--cursor TOKEN`, `--json`.
 
-Price filters (`--min-eth` / `--max-eth`) keep only priced ETH/WETH events, excluding unpriced transfers/orders so agents can ask for comparable market history. `--wallet` narrows the timeline to events involving one address as buyer, seller, maker, from, or to; filtered scans keep paginating until the requested filtered `--limit` is reached or history runs out.
+Price filters (`--min-eth` / `--max-eth`) keep only priced ETH/WETH events, excluding unpriced transfers/orders so agents can ask for comparable market history. `--wallet` narrows the timeline to events involving one address as buyer, seller, maker, from, or to; `--since` stops the scan once older events are reached and echoes cutoff metadata in JSON. Filtered scans keep paginating until the requested filtered `--limit` is reached or history runs out.
 
 JSON includes `nextCursor`; resume older history with:
 
