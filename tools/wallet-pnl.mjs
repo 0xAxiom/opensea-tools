@@ -61,6 +61,20 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function parsePositiveInt(raw, flagName, max) {
+  const value = String(raw ?? "").trim();
+  if (!/^\d+$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  return Math.min(max, n);
+}
+
+function parseWallet(raw) {
+  const value = String(raw ?? "").trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(value)) usage("address must be a 20-byte EVM address");
+  return value;
+}
+
 function parseArgs(argv) {
   const args = {
     address: null,
@@ -77,10 +91,12 @@ function parseArgs(argv) {
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
     else if (a === "--cursor" && argv[i + 1]) args.cursor = argv[++i];
-    else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(500, Math.max(1, parseInt(argv[++i], 10)));
-    else if (a === "--top" && argv[i + 1]) args.top = Math.max(1, parseInt(argv[++i], 10));
+    else if (a === "--limit" && argv[i + 1]) args.limit = parsePositiveInt(argv[++i], "--limit", 500);
+    else if (a === "--top" && argv[i + 1]) args.top = parsePositiveInt(argv[++i], "--top", 100);
     else if (a === "--by-collection") args.byCollection = true;
-    else if (!args.address) args.address = a;
+    else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
+    else if (!args.address) args.address = parseWallet(a);
+    else usage(`unexpected argument: ${a}`);
   }
   if (!args.address) usage("address required");
   if (args.cursor === "") usage("--cursor requires a token");
