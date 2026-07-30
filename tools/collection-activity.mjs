@@ -89,9 +89,17 @@ function parseEthAmount(raw, flagName) {
   return n;
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
 function parsePositiveInt(raw, flagName, max) {
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
   return Math.min(max, n);
 }
 
@@ -135,22 +143,22 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
-    else if (a === "--cursor" && argv[i + 1]) args.cursor = argv[++i];
-    else if (a === "--min-eth" && argv[i + 1]) args.minEth = parseEthAmount(argv[++i], "--min-eth");
-    else if (a === "--max-eth" && argv[i + 1]) args.maxEth = parseEthAmount(argv[++i], "--max-eth");
-    else if (a === "--since" && argv[i + 1]) args.since = parseSinceWindow(argv[++i]);
-    else if (a === "--wallet" && argv[i + 1]) args.wallet = parseWallet(argv[++i]);
-    else if (a === "--sort" && argv[i + 1]) {
-      args.sort = argv[++i].toLowerCase();
+    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain");
+    else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor");
+    else if (a === "--min-eth") args.minEth = parseEthAmount(requireFlagValue(argv, i++, "--min-eth"), "--min-eth");
+    else if (a === "--max-eth") args.maxEth = parseEthAmount(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
+    else if (a === "--since") args.since = parseSinceWindow(requireFlagValue(argv, i++, "--since"));
+    else if (a === "--wallet") args.wallet = parseWallet(requireFlagValue(argv, i++, "--wallet"));
+    else if (a === "--sort") {
+      args.sort = requireFlagValue(argv, i++, "--sort").toLowerCase();
       if (!["newest", "oldest"].includes(args.sort)) usage("--sort must be newest or oldest");
     }
-    else if (a === "--limit" && argv[i + 1]) {
-      args.limit = parsePositiveInt(argv[++i], "--limit", 200);
-    } else if (a === "--pages" && argv[i + 1]) {
-      args.pages = parsePositiveInt(argv[++i], "--pages", 20);
-    } else if (a === "--type" && argv[i + 1]) {
-      const raw = argv[++i]
+    else if (a === "--limit") {
+      args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 200);
+    } else if (a === "--pages") {
+      args.pages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages", 20);
+    } else if (a === "--type") {
+      const raw = requireFlagValue(argv, i++, "--type")
         .split(",")
         .map((t) => t.trim().toLowerCase());
       // Validate: each token must be an api type or an order sub-type
@@ -158,6 +166,8 @@ function parseArgs(argv) {
       const bad = raw.filter((t) => !valid.includes(t));
       if (bad.length > 0) usage(`unknown type(s): ${bad.join(", ")} -- allowed: ${valid.join(", ")}`);
       args.types = raw;
+    } else if (a.startsWith("-")) {
+      usage(`unknown flag: ${a}`);
     } else if (!args.slug) {
       args.slug = a;
     } else {
