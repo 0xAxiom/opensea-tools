@@ -461,7 +461,7 @@ $ node tools/snipe.mjs pudgypenguins --min-rank 500 --max-premium 15 --max-price
 
 Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--max-premium PCT` (only listings at or below PCT above floor), `--max-price ETH` (absolute ETH budget ceiling), `--cursor TOKEN`, `--chain <name>`, `--json`.
 
-`--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves. `--max-price` adds a hard budget gate for agents that cannot chase rare-but-expensive tokens even when the floor premium looks sane.
+Snipe input is fail-closed before any OpenSea request: `--limit` and `--min-rank` must be positive integers, percentage/ETH filters must be full-string non-negative numbers, missing flag values are rejected, and unknown flags or extra positionals exit with usage. `--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves. `--max-price` adds a hard budget gate for agents that cannot chase rare-but-expensive tokens even when the floor premium looks sane.
 
 JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`/`filters.maxPremium`/`filters.maxPrice`; resume the next cheapest-listings page without re-enriching page 1:
 ```

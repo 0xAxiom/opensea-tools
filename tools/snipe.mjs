@@ -54,34 +54,46 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName, max = null) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return max == null ? n : Math.min(max, n);
+}
+
 function parseNonNegativeNumber(raw, flagName) {
-  const n = Number(raw);
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative number`);
+  const n = Number(value);
   if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
   return n;
 }
 
 function parseArgs(argv) {
   const args = { slug: null, limit: 20, minRank: null, pct: null, maxPremium: null, maxPrice: null, cursor: null, chain: "ethereum", json: false };
-  let i = 0;
-  while (i < argv.length) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
-    else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
-    else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
-    else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
-    else if (a === "--min-rank") { args.minRank = parseInt(argv[++i], 10); }
-    else if (a === "--pct") { args.pct = parseFloat(argv[++i]); }
-    else if (a === "--max-premium") { args.maxPremium = parseNonNegativeNumber(argv[++i], "--max-premium"); }
-    else if (a === "--max-price") { args.maxPrice = parseNonNegativeNumber(argv[++i], "--max-price"); }
+    else if (a === "--chain") { args.chain = requireFlagValue(argv, i++, "--chain"); }
+    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i++, "--cursor"); }
+    else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 50); }
+    else if (a === "--min-rank") { args.minRank = parsePositiveInt(requireFlagValue(argv, i++, "--min-rank"), "--min-rank"); }
+    else if (a === "--pct") { args.pct = parseNonNegativeNumber(requireFlagValue(argv, i++, "--pct"), "--pct"); }
+    else if (a === "--max-premium") { args.maxPremium = parseNonNegativeNumber(requireFlagValue(argv, i++, "--max-premium"), "--max-premium"); }
+    else if (a === "--max-price") { args.maxPrice = parseNonNegativeNumber(requireFlagValue(argv, i++, "--max-price"), "--max-price"); }
     else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (!args.slug) { args.slug = a; }
     else usage(`unexpected argument: ${a}`);
-    i++;
   }
   if (!args.slug) usage("need <slug>");
-  if (!Number.isFinite(args.limit) || args.limit < 1) usage("--limit must be a positive number");
-  if (args.cursor === "") usage("--cursor requires a token");
-  if (args.limit > 50) args.limit = 50;
   if (args.pct !== null && (args.pct <= 0 || args.pct > 100)) usage("--pct must be between 0 and 100");
   return args;
 }
