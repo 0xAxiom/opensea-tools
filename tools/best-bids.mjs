@@ -45,8 +45,24 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName, max = null) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return max == null ? n : Math.min(n, max);
+}
+
 function parseEthAmount(raw, flagName) {
-  const n = Number(raw);
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative number`);
+  const n = Number(value);
   if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
   return n;
 }
@@ -63,19 +79,15 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "--limit") {
-      const n = parseInt(argv[++i], 10);
-      if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
-      limit = n;
+      limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 100);
     } else if (a === "--min-bid") {
-      if (!argv[i + 1]) usage("--min-bid requires a value");
-      minBid = parseEthAmount(argv[++i], "--min-bid");
+      minBid = parseEthAmount(requireFlagValue(argv, i++, "--min-bid"), "--min-bid");
     } else if (a === "--max-bid") {
-      if (!argv[i + 1]) usage("--max-bid requires a value");
-      maxBid = parseEthAmount(argv[++i], "--max-bid");
+      maxBid = parseEthAmount(requireFlagValue(argv, i++, "--max-bid"), "--max-bid");
     } else if (a === "--cursor") {
-      cursor = argv[++i];
-      if (!cursor) usage("--cursor requires a value");
+      cursor = requireFlagValue(argv, i++, "--cursor");
     } else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (!slug) slug = a;
     else usage(`unexpected argument: ${a}`);
   }

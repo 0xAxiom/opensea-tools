@@ -55,6 +55,8 @@ price           offerer         expires
 
 Flags: `--limit N` (default 20, max 100), `--min-bid ETH`, `--max-bid ETH`, `--cursor TOKEN`, `--json`.
 
+`best-bids` input is fail-closed before any OpenSea request: `--limit` must be a positive integer, ETH filters must be full-string non-negative numbers, missing flag values are rejected, unknown flags are rejected, and `--min-bid` cannot exceed `--max-bid`.
+
 Use bid bands when an agent only cares about actionable liquidity inside a target exit range:
 ```
 $ node tools/best-bids.mjs normies --min-bid 0.3 --max-bid 0.8 --json
