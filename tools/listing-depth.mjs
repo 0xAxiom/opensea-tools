@@ -60,6 +60,28 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName, max = null) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return max == null ? n : Math.min(n, max);
+}
+
+function parsePositiveEth(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a positive number`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) usage(`${flagName} must be a positive number`);
+  return n;
+}
+
 function parseArgs(argv) {
   let slug = null;
   let bands = 10;
@@ -71,20 +93,22 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") json = true;
-    else if (a === "--bands") bands = parseInt(argv[++i], 10);
-    else if (a === "--pages") maxPages = parseInt(argv[++i], 10);
-    else if (a === "--cursor") cursor = argv[++i] ?? null;
-    else if (a === "--max-eth") maxEth = Number.parseFloat(argv[++i]);
-    else if (a === "--chain") chain = argv[++i]?.toLowerCase();
-    else if (a === "-h" || a === "--help") usage();
+    else if (a === "--bands") {
+      bands = parsePositiveInt(requireFlagValue(argv, i++, "--bands"), "--bands", 50);
+    } else if (a === "--pages") {
+      maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
+    } else if (a === "--cursor") {
+      cursor = requireFlagValue(argv, i++, "--cursor");
+    } else if (a === "--max-eth") {
+      maxEth = parsePositiveEth(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
+    } else if (a === "--chain") {
+      chain = requireFlagValue(argv, i++, "--chain").toLowerCase();
+    } else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (slug === null) slug = a;
     else usage(`unexpected argument: ${a}`);
   }
   if (!slug) usage("need <slug>");
-  if (!Number.isFinite(bands) || bands < 1 || bands > 50) usage("--bands must be 1-50");
-  if (!Number.isFinite(maxPages) || maxPages < 1) usage("--pages must be >= 1");
-  if (maxEth !== null && (!Number.isFinite(maxEth) || maxEth <= 0)) usage("--max-eth must be a positive number");
-  if (cursor === "") usage("--cursor requires a token");
   if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
   return { slug, bands, maxPages, cursor, maxEth, chain, json };
 }

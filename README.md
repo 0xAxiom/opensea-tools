@@ -332,6 +332,8 @@ price range (ETH)           count   pct   distribution         cum
 
 Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--cursor TOKEN`, `--max-eth N`, `--chain <name>`, `--json`.
 
+`listing-depth` input is fail-closed before any OpenSea request: unknown flags are rejected, flags that need values cannot consume another flag, integer flags require full-string positive integers, and `--max-eth` requires a full-string positive ETH amount.
+
 Use `--max-eth` when an agent only cares about listings inside a target buy ceiling; JSON echoes `filters.maxEth`, `listingsScanned`, and `filteredOutAboveMaxEth` so the cutoff is auditable.
 
 JSON for agents (per-band loEth/hiEth/count array) includes `nextCursor`; resume deeper listing-book scans without repeating earlier pages:
