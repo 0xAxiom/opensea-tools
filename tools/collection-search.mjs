@@ -60,11 +60,26 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
-function parseEthFlag(name, raw) {
-  if (raw == null || raw === "") usage(`${name} requires an ETH value`);
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) usage(`${name} must be a non-negative number`);
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
   return value;
+}
+
+function parsePositiveInt(raw, flagName, max = null) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return max == null ? n : Math.min(n, max);
+}
+
+function parseEthAmount(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative number`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  return n;
 }
 
 function parseArgs(argv) {
@@ -73,10 +88,11 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
-    else if (a === "--limit" && argv[i + 1]) args.limit = Math.min(200, Math.max(1, parseInt(argv[++i], 10)));
-    else if (a === "--min-floor") args.minFloor = parseEthFlag("--min-floor", argv[++i]);
-    else if (a === "--max-floor") args.maxFloor = parseEthFlag("--max-floor", argv[++i]);
+    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain");
+    else if (a === "--limit") args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 200);
+    else if (a === "--min-floor") args.minFloor = parseEthAmount(requireFlagValue(argv, i++, "--min-floor"), "--min-floor");
+    else if (a === "--max-floor") args.maxFloor = parseEthAmount(requireFlagValue(argv, i++, "--max-floor"), "--max-floor");
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (!args.query) args.query = a;
     else usage(`unexpected argument: ${a}`);
   }

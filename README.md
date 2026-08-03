@@ -448,7 +448,9 @@ collection-search  •  "bored ape"  •  looking up…
         floor: 9.3500 ETH  7d-vol: 668.6000 ETH
 ```
 
-Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100), `--min-floor ETH`, `--max-floor ETH`, `--json`.
+Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan, default 100, cap 200), `--min-floor ETH`, `--max-floor ETH`, `--json`.
+
+`collection-search` input is fail-closed before any OpenSea request: `--limit` must be a positive integer, ETH filters must be full-string non-negative numbers, missing flag values are rejected, unknown flags are rejected, and `--min-floor` cannot exceed `--max-floor`.
 
 Floor filters run after direct/scan matches are enriched with live stats; matches with unknown floor are excluded when a floor band is set. Use this when a broad query (for example `ape`) needs to resolve to an affordable or premium collection before passing the slug to market tools.
 
