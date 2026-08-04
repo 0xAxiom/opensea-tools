@@ -47,9 +47,15 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
 function parsePositiveInt(raw, flagName, max) {
+  if (!/^[1-9]\d*$/.test(String(raw))) usage(`${flagName} must be a positive integer`);
   const n = Number.parseInt(raw, 10);
-  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
   return Math.min(max, n);
 }
 
@@ -59,10 +65,11 @@ function parseArgs(argv) {
   while (i < argv.length) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
-    else if (a === "--limit" && argv[i + 1]) { args.limit = parsePositiveInt(argv[++i], "--limit", 100); }
-    else if (a === "--pages" && argv[i + 1]) { args.pages = parsePositiveInt(argv[++i], "--pages", 20); }
-    else if (a === "--cursor" && argv[i + 1]) { args.cursor = argv[++i]; }
+    else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i, "--limit"), "--limit", 100); i++; }
+    else if (a === "--pages") { args.pages = parsePositiveInt(requireFlagValue(argv, i, "--pages"), "--pages", 20); i++; }
+    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i, "--cursor"); i++; }
     else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
     else if (!args.slug) { args.slug = a; }
     else { args.traits.push(a); }
     i++;
@@ -73,7 +80,10 @@ function parseArgs(argv) {
 function parseTrait(str) {
   const idx = str.indexOf(":");
   if (idx < 1) throw new Error(`bad trait spec ${JSON.stringify(str)} — expected "Type:Value"`);
-  return { traitType: str.slice(0, idx).trim(), value: str.slice(idx + 1).trim() };
+  const traitType = str.slice(0, idx).trim();
+  const value = str.slice(idx + 1).trim();
+  if (!traitType || !value) throw new Error(`bad trait spec ${JSON.stringify(str)} — trait type and value are required`);
+  return { traitType, value };
 }
 
 async function osGet(path, apiKey, params = {}) {

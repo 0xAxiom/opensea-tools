@@ -225,6 +225,7 @@ cheapest listings:
 Multi-trait filter: `node tools/trait-floor.mjs pudgypenguins "Background:Blue" "Body:Normal" --json`
 
 Flags: `--json`, `--limit N` (default 5 listings), `--pages N` (default 1, max 20), `--cursor TOKEN`.
+`trait-floor` input is fail-closed before any OpenSea request: `--limit` and `--pages` must be full-string positive integers, flags requiring values cannot consume another flag, unknown flags are rejected, and trait specs must include non-empty `Type:Value` halves.
 JSON includes `nextCursor`, `pagesScanned`, `stoppedByPageLimit`, and `filters.cursor`; resume deeper trait-filtered listing scans without repeating the first page:
 ```
 $ node tools/trait-floor.mjs normies "Background:Blue" --limit 50 --json
