@@ -50,9 +50,23 @@ function usage(msg) {
 }
 
 function parsePositiveInt(raw, flagName, max = null) {
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  const value = String(raw ?? "").trim();
+  if (!/^\d+$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
   return max == null ? n : Math.min(max, n);
+}
+
+function parseWallet(raw) {
+  const value = String(raw ?? "").trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(value)) usage("address must be a 20-byte EVM address");
+  return value;
+}
+
+function readFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
 }
 
 function parseArgs(argv) {
@@ -66,15 +80,16 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain" && argv[i + 1]) chain = argv[++i];
-    else if (a === "--cursor" && argv[i + 1]) cursor = argv[++i];
-    else if (a === "--limit" && argv[i + 1]) limit = parsePositiveInt(argv[++i], "--limit");
-    else if (a === "--max-pages" && argv[i + 1]) maxPages = parsePositiveInt(argv[++i], "--max-pages", 50);
-    else if (!address && a.startsWith("0x")) address = a;
-    else if (!address) address = a;
+    else if (a === "--chain") chain = readFlagValue(argv, i++, "--chain");
+    else if (a === "--cursor") cursor = readFlagValue(argv, i++, "--cursor");
+    else if (a === "--limit") limit = parsePositiveInt(readFlagValue(argv, i++, "--limit"), "--limit");
+    else if (a === "--max-pages") maxPages = parsePositiveInt(readFlagValue(argv, i++, "--max-pages"), "--max-pages", 50);
+    else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
+    else if (!address) address = parseWallet(a);
     else usage(`unexpected argument: ${a}`);
   }
   if (!address) usage("address required");
+  if (cursor === "") usage("--cursor requires a token");
   return { address, chain, json, limit, maxPages, cursor };
 }
 
