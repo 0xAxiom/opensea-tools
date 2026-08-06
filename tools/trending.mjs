@@ -54,9 +54,23 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(name, raw) {
+  if (raw == null || raw.startsWith("--")) usage(`${name} requires a value`);
+  return raw;
+}
+
+function parsePositiveIntFlag(name, raw, max) {
+  const value = requireFlagValue(name, raw);
+  if (!/^[1-9]\d*$/.test(value)) usage(`${name} must be a positive integer`);
+  const n = Number(value);
+  if (n > max) usage(`${name} must be 1-${max}`);
+  return n;
+}
+
 function parseEthFlag(name, raw) {
-  if (raw == null) usage(`${name} requires a value`);
-  const n = Number(raw);
+  const value = requireFlagValue(name, raw);
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${name} must be a full-string non-negative ETH amount`);
+  const n = Number(value);
   if (!Number.isFinite(n) || n < 0) usage(`${name} must be a non-negative ETH amount`);
   return n;
 }
@@ -75,15 +89,13 @@ function parseArgs(argv) {
     if (a === "--json") {
       json = true;
     } else if (a === "--period") {
-      const v = argv[++i];
+      const v = requireFlagValue("--period", argv[++i]);
       if (!PERIOD_KEY[v]) usage(`--period must be 1d, 7d, or 30d`);
       period = v;
     } else if (a === "--limit") {
-      const n = parseInt(argv[++i], 10);
-      if (isNaN(n) || n < 1 || n > 100) usage("--limit must be 1-100");
-      limit = n;
+      limit = parsePositiveIntFlag("--limit", argv[++i], 100);
     } else if (a === "--chain") {
-      chain = argv[++i];
+      chain = requireFlagValue("--chain", argv[++i]);
       if (!chain) usage("--chain requires a value");
     } else if (a === "--min-floor") {
       minFloor = parseEthFlag("--min-floor", argv[++i]);
