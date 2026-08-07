@@ -296,6 +296,8 @@ not discrete enumerations.
 
 JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`).
 
+`rarity-rank` input is fail-closed before any OpenSea request: unknown flags are rejected, `--chain` must have an explicit non-flag value, extra positionals are rejected, and blank slug/token/chain values are refused.
+
 ```
 $ node tools/rarity-rank.mjs pudgypenguins 8348 --json
 ```

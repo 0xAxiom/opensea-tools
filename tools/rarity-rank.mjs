@@ -47,18 +47,36 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function readFlagValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flag} requires a value`);
+  return value;
+}
+
 function parseArgs(argv) {
   const args = { slug: null, tokenId: null, chain: "ethereum", json: false };
-  let i = 0;
-  while (i < argv.length) {
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--json") { args.json = true; }
-    else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
-    else if (a === "-h" || a === "--help") usage();
-    else if (!args.slug) { args.slug = a; }
-    else if (!args.tokenId) { args.tokenId = a; }
-    i++;
+    if (a === "--json") {
+      args.json = true;
+    } else if (a === "--chain") {
+      args.chain = readFlagValue(argv, i, "--chain").trim().toLowerCase();
+      i++;
+    } else if (a === "-h" || a === "--help") {
+      usage();
+    } else if (a.startsWith("--")) {
+      usage(`unknown flag: ${a}`);
+    } else if (!args.slug) {
+      args.slug = a.trim();
+    } else if (!args.tokenId) {
+      args.tokenId = a.trim();
+    } else {
+      usage(`unexpected argument: ${a}`);
+    }
   }
+  if (args.slug === "") usage("<slug> cannot be empty");
+  if (args.tokenId === "") usage("<tokenId> cannot be empty");
+  if (args.chain === "") usage("--chain cannot be empty");
   return args;
 }
 
