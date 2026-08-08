@@ -78,20 +78,24 @@ function usage(msg) {
       "  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n" +
       "  --sort newest|oldest controls the filtered event order (default: newest)\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
+      "  ETH filters must be full-string non-negative decimals and min cannot exceed max\n" +
       "  --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n",
   );
   process.exit(msg ? 1 : 0);
 }
 
 function parseEthAmount(raw, flagName) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative ETH amount`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative ETH amount`);
   return n;
 }
 
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -143,8 +147,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain");
-    else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor");
+    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain").trim();
+    else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
     else if (a === "--min-eth") args.minEth = parseEthAmount(requireFlagValue(argv, i++, "--min-eth"), "--min-eth");
     else if (a === "--max-eth") args.maxEth = parseEthAmount(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
     else if (a === "--since") args.since = parseSinceWindow(requireFlagValue(argv, i++, "--since"));
@@ -169,7 +173,8 @@ function parseArgs(argv) {
     } else if (a.startsWith("-")) {
       usage(`unknown flag: ${a}`);
     } else if (!args.slug) {
-      args.slug = a;
+      args.slug = String(a).trim();
+      if (!args.slug) usage("slug required");
     } else {
       usage(`unexpected argument: ${a}`);
     }
