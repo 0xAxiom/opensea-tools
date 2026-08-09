@@ -52,6 +52,20 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return n;
+}
+
 function parseArgs(argv) {
   const slugs = [];
   let maxPages = 10;
@@ -60,10 +74,11 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "--max-pages") {
-      const n = parseInt(argv[++i], 10);
-      if (isNaN(n) || n < 1) usage("--max-pages must be a positive integer");
-      maxPages = n;
+      maxPages = parsePositiveInt(requireFlagValue(argv, i, "--max-pages"), "--max-pages");
+      i++;
     } else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
+    else if (a.trim() === "") usage("collection slugs cannot be blank");
     else slugs.push(a);
   }
   return { slugs, maxPages, json };
