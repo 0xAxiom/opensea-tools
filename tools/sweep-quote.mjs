@@ -62,21 +62,46 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return n;
+}
+
+function parsePositiveEth(raw, fieldName) {
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${fieldName} must be a positive ETH amount`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) usage(`${fieldName} must be a positive ETH amount`);
+  return n;
+}
+
 function parseArgs(argv) {
   const positional = [];
   const flags = { json: false, maxPages: 30, cursor: null, chain: "ethereum" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") flags.json = true;
-    else if (a === "--max-pages") flags.maxPages = parseInt(argv[++i], 10);
-    else if (a === "--cursor") flags.cursor = argv[++i] ?? null;
-    else if (a === "--chain") flags.chain = argv[++i]?.toLowerCase();
+    else if (a === "--max-pages") flags.maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--max-pages"), "--max-pages");
+    else if (a === "--cursor") flags.cursor = requireFlagValue(argv, i++, "--cursor");
+    else if (a === "--chain") flags.chain = requireFlagValue(argv, i++, "--chain").toLowerCase();
     else if (a === "-h" || a === "--help") usage();
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else positional.push(a);
   }
-  if (!Number.isFinite(flags.maxPages) || flags.maxPages < 1) usage("--max-pages must be >= 1");
-  if (flags.cursor === "") usage("--cursor requires a token");
-  return { positional, flags };
+  if (positional.length < 2) usage("need <slug> and <eth-budget>");
+  if (positional.length > 2) usage(`unexpected argument: ${positional[2]}`);
+  if (!positional[0]?.trim()) usage("slug must be non-blank");
+  const budgetEth = parsePositiveEth(positional[1], "budget");
+  return { positional, flags, budgetEth };
 }
 
 function weiToEth(wei) {
@@ -234,11 +259,8 @@ function renderHuman(slug, budgetEth, r, chain) {
 }
 
 async function main() {
-  const { positional, flags } = parseArgs(process.argv.slice(2));
-  if (positional.length < 2) usage("need <slug> and <eth-budget>");
-  const slug = positional[0];
-  const budgetEth = parseFloat(positional[1]);
-  if (!isFinite(budgetEth) || budgetEth <= 0) usage("budget must be a positive number");
+  const { positional, flags, budgetEth } = parseArgs(process.argv.slice(2));
+  const slug = positional[0].trim();
   if (flags.chain && !WETH_BY_CHAIN[flags.chain]) {
     usage(`unknown chain "${flags.chain}"`);
   }
