@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const OS_BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 // ── auth ──────────────────────────────────────────────────────────────────────
 
@@ -75,6 +76,18 @@ function parseWallet(raw) {
   return value;
 }
 
+function readFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!SUPPORTED_CHAINS.has(value)) usage(`unsupported chain: ${raw}`);
+  return value;
+}
+
 function parseArgs(argv) {
   const args = {
     address: null,
@@ -89,10 +102,10 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain" && argv[i + 1]) args.chain = argv[++i];
-    else if (a === "--cursor" && argv[i + 1]) args.cursor = argv[++i];
-    else if (a === "--limit" && argv[i + 1]) args.limit = parsePositiveInt(argv[++i], "--limit", 500);
-    else if (a === "--top" && argv[i + 1]) args.top = parsePositiveInt(argv[++i], "--top", 100);
+    else if (a === "--chain") args.chain = parseChain(readFlagValue(argv, i++, "--chain"));
+    else if (a === "--cursor") args.cursor = readFlagValue(argv, i++, "--cursor");
+    else if (a === "--limit") args.limit = parsePositiveInt(readFlagValue(argv, i++, "--limit"), "--limit", 500);
+    else if (a === "--top") args.top = parsePositiveInt(readFlagValue(argv, i++, "--top"), "--top", 100);
     else if (a === "--by-collection") args.byCollection = true;
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
     else if (!args.address) args.address = parseWallet(a);
