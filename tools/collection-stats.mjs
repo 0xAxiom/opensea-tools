@@ -54,6 +54,19 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function readFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  return value;
+}
+
+function parseSlug(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) usage("collection slug cannot be blank");
+  if (value.startsWith("--")) usage(`unknown flag: ${value}`);
+  return value;
+}
+
 function parseArgs(argv) {
   const slugs = [];
   let json = false;
@@ -65,14 +78,13 @@ function parseArgs(argv) {
     else if (a === "--asc") sortDir = "asc";
     else if (a === "--desc") sortDir = "desc";
     else if (a === "--sort") {
-      const key = argv[++i];
-      if (!key) usage("--sort requires a field");
+      const key = readFlagValue(argv, i++, "--sort");
       if (!SORT_FIELDS[key]) usage(`unknown --sort field: ${key}`);
       sort = key;
     }
     else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
-    else slugs.push(a);
+    else slugs.push(parseSlug(a));
   }
   return { slugs, json, sort, sortDir };
 }

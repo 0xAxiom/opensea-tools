@@ -172,7 +172,7 @@ top bids:    no bids
 
 Compare multiple collections: `node tools/collection-stats.mjs pudgypenguins azuki --sort volume7d --json`
 
-Flags: `--json`, `--sort floor|volume24h|volume7d|volume30d|owners|supply|sales24h|bid`, `--asc` / `--desc` (default desc). Multi-collection JSON preserves the legacy array shape unless `--sort` is used; sorted JSON returns `{ filters, collections }` so agents can verify the ranking they requested.
+Flags: `--json`, `--sort floor|volume24h|volume7d|volume30d|owners|supply|sales24h|bid`, `--asc` / `--desc` (default desc). Multi-collection JSON preserves the legacy array shape unless `--sort` is used; sorted JSON returns `{ filters, collections }` so agents can verify the ranking they requested. `collection-stats` input is fail-closed before any OpenSea request: `--sort` must have an explicit non-flag value from the supported fields, unknown flags are rejected, and blank slugs are refused.
 
 ### sweep-quote
 
