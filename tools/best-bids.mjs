@@ -242,6 +242,11 @@ async function run() {
           spread_pct: spreadPct !== null ? parseFloat(spreadPct.toFixed(2)) : null,
           bid_count: bids.length,
           median_bid_eth: parseFloat(median.toFixed(4)),
+          bid_depth_bands: bands.map((band) => ({
+            lo_eth: parseFloat(band.lo.toFixed(4)),
+            hi_eth: parseFloat(band.hi.toFixed(4)),
+            count: band.count,
+          })),
           nextCursor,
           filters: { limit, minBid, maxBid, cursor },
           bids: bids.slice(0, limit),
