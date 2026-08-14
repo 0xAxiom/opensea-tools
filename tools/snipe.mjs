@@ -164,14 +164,28 @@ function fEth(n) {
   return n != null ? n.toFixed(4) + " ETH" : "--";
 }
 
+function rarityPct(rank, totalSupply) {
+  if (rank == null || !totalSupply) return null;
+  return (rank / totalSupply) * 100;
+}
+
 function rarityLabel(rank, totalSupply) {
-  if (rank == null || !totalSupply) return "";
-  const pct = (rank / totalSupply) * 100;
+  const pct = rarityPct(rank, totalSupply);
+  if (pct == null) return "";
   if (pct <= 1)  return "top 1%  ***";
   if (pct <= 5)  return "top 5%  **";
   if (pct <= 10) return "top 10% *";
   if (pct <= 20) return "top 20%";
   return "";
+}
+
+function stealScore({ rank, priceEth, vsFloor }, totalSupply) {
+  const pct = rarityPct(rank, totalSupply);
+  if (pct == null || priceEth == null) return null;
+  const rarityWeight = Math.max(0, 100 - pct) / 100;
+  const premiumPenalty = Math.max(0, vsFloor ?? 0) / 100;
+  const discountBonus = Math.max(0, -(vsFloor ?? 0)) / 100;
+  return Math.max(0, (rarityWeight * 100) - (premiumPenalty * 35) + (discountBonus * 15));
 }
 
 async function main() {
@@ -206,11 +220,18 @@ async function main() {
     listings.map((l) => fetchRarity(l.contract, l.tokenId, args.chain, key)),
   );
 
-  const enriched = listings.map((l, i) => ({
-    ...l,
-    ...rarities[i],
-    vsFloor: floor ? ((l.priceEth - floor) / floor) * 100 : null,
-  }));
+  const enriched = listings.map((l, i) => {
+    const vsFloor = floor ? ((l.priceEth - floor) / floor) * 100 : null;
+    const rarity_percent = rarityPct(rarities[i].rank, totalSupply);
+    const steal_score = stealScore({ ...l, ...rarities[i], vsFloor }, totalSupply);
+    return {
+      ...l,
+      ...rarities[i],
+      vsFloor,
+      rarity_percent,
+      steal_score,
+    };
+  });
 
   // Apply rarity and price discipline filters. `--max-premium` keeps the tool
   // honest: rare is not a snipe if it is already priced far above floor.
@@ -224,6 +245,10 @@ async function main() {
     return true;
   });
 
+  const rankedSteals = [...priceFiltered]
+    .filter((e) => e.steal_score != null)
+    .sort((a, b) => (b.steal_score ?? -1) - (a.steal_score ?? -1));
+
   if (args.json) {
     process.stdout.write(
       JSON.stringify(
@@ -235,6 +260,8 @@ async function main() {
           filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
           listingsSeen,
           nextCursor,
+          steal_score_note: "0-100-ish heuristic: rarity percentile weighted up, floor premium penalized, discounts rewarded",
+          top_steals: rankedSteals.slice(0, 5),
           results: priceFiltered,
         },
         null,
@@ -273,6 +300,7 @@ async function main() {
     "token".padEnd(18) +
     "rank".padStart(6) +
     "  " + "vs floor".padStart(9) +
+    "  " + "score".padStart(5) +
     "  " + "rarity".padEnd(14) +
     "link",
   );
@@ -285,23 +313,24 @@ async function main() {
     const diff  = e.vsFloor != null
       ? ((e.vsFloor >= 0 ? "+" : "") + e.vsFloor.toFixed(1) + "%").padStart(9)
       : "        -";
+    const score = e.steal_score != null ? e.steal_score.toFixed(1).padStart(5) : "    -";
     const label = rarityLabel(e.rank, totalSupply).padEnd(14);
     const link  = e.osUrl ?? "";
-    console.log(`${price}${name}${rank}  ${diff}  ${label}${link}`);
+    console.log(`${price}${name}${rank}  ${diff}  ${score}  ${label}${link}`);
   }
 
   console.log(sep);
 
   // Highlight steals: top-10% rarity near floor
-  const steals = priceFiltered
-    .filter((e) => e.rank != null && totalSupply && e.rank <= totalSupply * 0.1)
-    .sort((a, b) => a.priceEth - b.priceEth);
+  const steals = rankedSteals
+    .filter((e) => e.rank != null && totalSupply && e.rank <= totalSupply * 0.1);
 
   if (steals.length > 0) {
     console.log(`\n*** potential steals (top 10% rarity near floor price):`);
     for (const e of steals.slice(0, 3)) {
       const pct = totalSupply ? ((e.rank / totalSupply) * 100).toFixed(1) : "?";
-      console.log(`  ${e.name || "#" + e.tokenId}  rank #${e.rank} (top ${pct}%)  @  ${fEth(e.priceEth)}`);
+      const score = e.steal_score != null ? `  score ${e.steal_score.toFixed(1)}` : "";
+      console.log(`  ${e.name || "#" + e.tokenId}  rank #${e.rank} (top ${pct}%)  @  ${fEth(e.priceEth)}${score}`);
       if (e.osUrl) console.log(`  ${e.osUrl}`);
     }
   }

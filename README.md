@@ -477,7 +477,7 @@ Flags: `--limit N` (default 20, max 50), `--min-rank N`, `--pct N`, `--max-premi
 
 Snipe input is fail-closed before any OpenSea request: `--limit` and `--min-rank` must be positive integers, percentage/ETH filters must be full-string non-negative numbers, missing flag values are rejected, and unknown flags or extra positionals exit with usage. `--max-premium` turns rarity discovery into an actionable snipe filter: rare tokens that are already priced far above floor are excluded rather than making agents post-filter `vsFloor` themselves. `--max-price` adds a hard budget gate for agents that cannot chase rare-but-expensive tokens even when the floor premium looks sane.
 
-JSON includes `nextCursor`, `listingsSeen`, and `filters.cursor`/`filters.maxPremium`/`filters.maxPrice`; resume the next cheapest-listings page without re-enriching page 1:
+JSON includes `nextCursor`, `listingsSeen`, `filters.cursor`/`filters.maxPremium`/`filters.maxPrice`, per-result `rarity_percent` + `steal_score`, and a `top_steals` array sorted by score. The score is a branchable 0-100-ish heuristic that rewards lower rarity percentile and floor discounts while penalizing premiums, so agents can prioritize opportunities without scraping the human table:
 ```
 $ node tools/snipe.mjs normies --limit 20 --json
 $ node tools/snipe.mjs normies --limit 20 --cursor "$NEXT_CURSOR" --json
