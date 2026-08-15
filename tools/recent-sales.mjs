@@ -62,6 +62,29 @@ function parseSinceWindow(raw) {
   };
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || String(value).startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return n;
+}
+
+function parsePrice(raw, flagName) {
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative ETH amount`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative ETH amount`);
+  return n;
+}
+
 function parseArgs(argv) {
   let slug = null;
   let limit = 20;
@@ -76,27 +99,23 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "--limit") {
-      const n = parseInt(argv[++i], 10);
-      if (isNaN(n) || n < 1) usage("--limit must be a positive integer");
-      limit = n;
+      limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit");
     } else if (a === "--pages") {
-      const n = parseInt(argv[++i], 10);
-      if (isNaN(n) || n < 1) usage("--pages must be a positive integer");
-      maxPages = n;
+      maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
     } else if (a === "--cursor") {
-      cursor = argv[++i];
-      if (!cursor) usage("--cursor requires a token");
+      cursor = requireFlagValue(argv, i++, "--cursor").trim();
     } else if (a === "--min-price") {
-      minPrice = parseFloat(argv[++i]);
-      if (!Number.isFinite(minPrice) || minPrice < 0) usage("--min-price must be a non-negative ETH amount");
+      minPrice = parsePrice(requireFlagValue(argv, i++, "--min-price"), "--min-price");
     } else if (a === "--max-price") {
-      maxPrice = parseFloat(argv[++i]);
-      if (!Number.isFinite(maxPrice) || maxPrice < 0) usage("--max-price must be a non-negative ETH amount");
+      maxPrice = parsePrice(requireFlagValue(argv, i++, "--max-price"), "--max-price");
     } else if (a === "--since") {
-      since = parseSinceWindow(argv[++i]);
+      since = parseSinceWindow(requireFlagValue(argv, i++, "--since"));
     } else if (a === "-h" || a === "--help") usage();
-    else if (!slug) slug = a;
-    else usage(`unexpected argument: ${a}`);
+    else if (String(a).startsWith("-")) usage(`unknown flag: ${a}`);
+    else if (!slug) {
+      slug = String(a).trim();
+      if (!slug) usage("collection slug required");
+    } else usage(`unexpected argument: ${a}`);
   }
 
   if (!slug) usage("collection slug required");
