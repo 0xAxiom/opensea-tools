@@ -233,9 +233,12 @@ function fEth(n) {
   return n.toFixed(4);
 }
 
-function renderHuman(hits) {
+function renderHuman(hits, meta = null) {
   if (hits.length === 0) {
-    return "no collections found";
+    const tried = meta?.directCandidates?.length
+      ? `\ntried direct slugs: ${meta.directCandidates.join(", ")}`
+      : "";
+    return `no collections found${tried}`;
   }
   const sep = "─".repeat(72);
   const lines = [sep];
@@ -267,8 +270,15 @@ async function main() {
 
   // Phase 1: try direct slug normalizations in parallel
   const candidates = slugCandidates(args.query);
+  const searchMeta = {
+    directCandidates: candidates,
+    directHitCount: 0,
+    scanAttempted: false,
+    scanLimit: args.limit,
+  };
   const directResults = await Promise.all(candidates.map((s) => trySlug(s, apiKey)));
   const directHits = directResults.filter(Boolean);
+  searchMeta.directHitCount = directHits.length;
 
   // Deduplicate by slug (first occurrence wins)
   const seen = new Set(directHits.map((h) => h.slug));
@@ -276,6 +286,7 @@ async function main() {
 
   // Phase 2: scan top-volume collections if no direct hits
   if (directHits.length === 0) {
+    searchMeta.scanAttempted = true;
     if (!args.json) {
       process.stderr.write(`  no direct slug match — scanning top ${args.limit} by 7d volume…\n`);
     }
@@ -303,11 +314,12 @@ async function main() {
       query: args.query,
       chain: args.chain,
       filters: { limit: args.limit, minFloor: args.minFloor, maxFloor: args.maxFloor },
+      search: searchMeta,
       results: filteredHits,
     }, null, 2));
   } else {
     console.log();
-    console.log(renderHuman(filteredHits));
+    console.log(renderHuman(filteredHits, searchMeta));
   }
 }
 
