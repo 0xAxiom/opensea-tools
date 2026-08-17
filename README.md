@@ -394,7 +394,7 @@ Wallet input is fail-closed: the address must be a 20-byte EVM address, `--chain
 
 Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
 
-JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, and `filters.cursor`; resume older sale-event pages without recomputing page 1:
+JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, plus `topWins` / `topLosses` arrays so agents can branch on the strongest positions without scraping the human table. Resume older sale-event pages without recomputing page 1:
 ```
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --by-collection --json
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --cursor "$NEXT_CURSOR" --by-collection --json

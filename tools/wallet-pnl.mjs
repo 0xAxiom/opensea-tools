@@ -427,9 +427,10 @@ async function main() {
       pagesScanned,
       nextCursor,
       stoppedByLimit,
-      filters: { limit: args.limit, cursor: args.cursor },
+      filters: { limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
       realized: {
         count: realizedWithBasis.length,
+        noCostBasisCount: realized.filter((r) => r.pnl == null).length,
         totalIn,
         totalOut,
         net: totalRealized,
@@ -439,11 +440,14 @@ async function main() {
       },
       unrealized: {
         openPositions: open.length,
+        floorsFetched: open.filter((p) => floorMap.has(p.slug)).length,
         costBasis: openCostBasis,
         floorValue: openFloorValue,
         net: totalUnrealized,
       },
       totalNet,
+      topWins,
+      topLosses,
       positions: realized,
       openPositions: open.map((p) => ({
         ...p,
