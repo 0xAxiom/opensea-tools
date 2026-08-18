@@ -22,6 +22,7 @@ const SORT_FIELDS = {
   volume24h: "volume24hEth",
   volume7d: "volume7dEth",
   volume30d: "volume30dEth",
+  momentum: "momentum24hVs7dPct",
   owners: "owners",
   supply: "totalSupply",
   sales24h: "sales24h",
@@ -46,9 +47,9 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|owners|supply|sales24h|bid] [--asc] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|owners|supply|sales24h|bid] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
-      `       collection-stats pudgypenguins azuki boredapeyachtclub --sort volume7d --json\n` +
+      `       collection-stats pudgypenguins azuki boredapeyachtclub --sort momentum --json\n` +
       `       collection-stats normies pudgypenguins --sort floor --asc\n`,
   );
   process.exit(msg ? 1 : 0);
@@ -101,6 +102,20 @@ async function osGet(path, apiKey) {
   return res.json();
 }
 
+function momentumReceipt(val24h, val7d) {
+  if (val24h == null || val7d == null || val7d === 0) {
+    return { dailyAvg7dEth: null, deltaPct: null, direction: "unknown" };
+  }
+  const dailyAvg7dEth = val7d / 7;
+  const deltaPct = ((val24h - dailyAvg7dEth) / dailyAvg7dEth) * 100;
+  let direction = "flat";
+  if (deltaPct > 50) direction = "breakout";
+  else if (deltaPct >= 10) direction = "up";
+  else if (deltaPct <= -50) direction = "down-hard";
+  else if (deltaPct <= -10) direction = "down";
+  return { dailyAvg7dEth, deltaPct, direction };
+}
+
 async function fetchStats(slug, apiKey) {
   const [col, stats, offers] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey),
@@ -136,6 +151,8 @@ async function fetchStats(slug, apiKey) {
     .filter(Boolean)
     .sort((a, b) => b - a);
 
+  const momentum24hVs7d = momentumReceipt(d1.volume, d7.volume);
+
   return {
     slug,
     name: col.name || slug,
@@ -150,6 +167,8 @@ async function fetchStats(slug, apiKey) {
     sales24h: d1.sales ?? null,
     avgPrice24hEth: d1.average_price ?? (d1.volume && d1.sales ? d1.volume / d1.sales : null),
     volume7dEth: d7.volume ?? null,
+    momentum24hVs7d,
+    momentum24hVs7dPct: momentum24hVs7d.deltaPct,
     sales7d: d7.sales ?? null,
     avgPrice7dEth: d7.average_price ?? (d7.volume && d7.sales ? d7.volume / d7.sales : null),
     volume30dEth: d30.volume ?? null,
