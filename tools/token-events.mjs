@@ -63,9 +63,26 @@ function usage(msg) {
   process.exit(msg ? 1 : 0);
 }
 
+function requireFlagValue(argv, index, flagName) {
+  const value = argv[index + 1];
+  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
+  return value;
+}
+
+function parsePositiveInt(raw, flagName, max) {
+  const value = String(raw ?? "").trim();
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
+  return Math.min(max, n);
+}
+
 function parseEthAmount(raw, flagName) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative number`);
+  const value = String(raw ?? "").trim();
+  if (!/^(?:\d+|\d*\.\d+)$/.test(value)) usage(`${flagName} must be a non-negative ETH amount`);
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) usage(`${flagName} must be a non-negative ETH amount`);
   return n;
 }
 
@@ -104,23 +121,35 @@ function parseArgs(argv) {
     cursor: null,
     json: false,
   };
-  let i = 0;
-  while (i < argv.length) {
+  const validTypes = ["sale", "order", "transfer", "cancel"];
+  for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--json") { args.json = true; }
-    else if (a === "--chain") { args.chain = argv[++i] ?? "ethereum"; }
-    else if (a === "--limit") { args.limit = Math.min(150, Math.max(1, parseInt(argv[++i] ?? "30", 10))); }
-    else if (a === "--type") { args.type = argv[++i]; }
-    else if (a === "--min-eth") { args.minEth = parseEthAmount(argv[++i], "--min-eth"); }
-    else if (a === "--max-eth") { args.maxEth = parseEthAmount(argv[++i], "--max-eth"); }
-    else if (a === "--wallet") { args.wallet = parseWallet(argv[++i]); }
-    else if (a === "--since") { args.since = parseSinceWindow(argv[++i]); }
-    else if (a === "--cursor") { args.cursor = argv[++i] ?? null; }
+    if (a === "--json") args.json = true;
+    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain").trim();
+    else if (a === "--limit") args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 150);
+    else if (a === "--type") {
+      args.type = requireFlagValue(argv, i++, "--type").trim().toLowerCase();
+      if (!validTypes.includes(args.type)) usage(`--type must be one of ${validTypes.join(", ")}`);
+    }
+    else if (a === "--min-eth") args.minEth = parseEthAmount(requireFlagValue(argv, i++, "--min-eth"), "--min-eth");
+    else if (a === "--max-eth") args.maxEth = parseEthAmount(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
+    else if (a === "--wallet") args.wallet = parseWallet(requireFlagValue(argv, i++, "--wallet"));
+    else if (a === "--since") args.since = parseSinceWindow(requireFlagValue(argv, i++, "--since"));
+    else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
     else if (a === "-h" || a === "--help") usage();
-    else if (!args.slug) { args.slug = a; }
-    else if (!args.tokenId) { args.tokenId = a; }
-    i++;
+    else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
+    else if (!args.slug) {
+      args.slug = String(a).trim();
+      if (!args.slug) usage("need non-empty <slug>");
+    }
+    else if (!args.tokenId) {
+      args.tokenId = String(a).trim();
+      if (!args.tokenId) usage("need non-empty <tokenId>");
+    }
+    else usage(`unexpected argument: ${a}`);
   }
+  if (args.chain.startsWith("-")) usage("--chain requires a value");
+  if (!args.chain.trim()) usage("--chain requires a non-empty value");
   if (args.minEth != null && args.maxEth != null && args.minEth > args.maxEth) {
     usage("--min-eth cannot be greater than --max-eth");
   }
