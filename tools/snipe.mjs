@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 function loadKey() {
   try {
@@ -57,6 +58,7 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -76,13 +78,20 @@ function parseNonNegativeNumber(raw, flagName) {
   return n;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) usage(`unsupported chain: ${raw}`);
+  return value;
+}
+
 function parseArgs(argv) {
   const args = { slug: null, limit: 20, minRank: null, pct: null, maxPremium: null, maxPrice: null, cursor: null, chain: "ethereum", json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
-    else if (a === "--chain") { args.chain = requireFlagValue(argv, i++, "--chain"); }
-    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i++, "--cursor"); }
+    else if (a === "--chain") { args.chain = parseChain(requireFlagValue(argv, i++, "--chain")); }
+    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i++, "--cursor").trim(); }
     else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 50); }
     else if (a === "--min-rank") { args.minRank = parsePositiveInt(requireFlagValue(argv, i++, "--min-rank"), "--min-rank"); }
     else if (a === "--pct") { args.pct = parseNonNegativeNumber(requireFlagValue(argv, i++, "--pct"), "--pct"); }
@@ -90,7 +99,7 @@ function parseArgs(argv) {
     else if (a === "--max-price") { args.maxPrice = parseNonNegativeNumber(requireFlagValue(argv, i++, "--max-price"), "--max-price"); }
     else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
-    else if (!args.slug) { args.slug = a; }
+    else if (!args.slug) { args.slug = String(a).trim(); }
     else usage(`unexpected argument: ${a}`);
   }
   if (!args.slug) usage("need <slug>");
