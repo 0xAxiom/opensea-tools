@@ -290,7 +290,9 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
   const perPage = Math.min(limit, 50);
   const apiFilter = apiEventTypeFilter(types);
   let pagesScanned = 0;
+  let rawEventsScanned = 0;
   let stoppedByPageLimit = false;
+  let stoppedBySince = false;
 
   while (events.length < limit && pagesScanned < maxPages) {
     const qs = new URLSearchParams({ limit: String(perPage) });
@@ -304,6 +306,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
 
     const raw = data.asset_events ?? [];
     pagesScanned++;
+    rawEventsScanned += raw.length;
     let reachedSinceBoundary = false;
     for (const ev of raw) {
       if (events.length >= limit) break;
@@ -318,6 +321,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     }
 
     cursor = data.next ?? null;
+    if (reachedSinceBoundary) stoppedBySince = true;
     if (!cursor || raw.length === 0 || reachedSinceBoundary) break;
   }
 
@@ -325,7 +329,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     stoppedByPageLimit = true;
   }
 
-  return { events, pagesScanned, stoppedByPageLimit, nextCursor: cursor };
+  return { events, pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor: cursor };
 }
 
 function sortEvents(events, direction) {
@@ -398,7 +402,7 @@ async function main() {
     fetchCollectionName(args.slug, key),
     fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor),
   ]);
-  const { pagesScanned, stoppedByPageLimit, nextCursor } = activity;
+  const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor } = activity;
   const events = sortEvents(activity.events, args.sort);
 
   // -- JSON output -------------------------------------------------------------
@@ -431,7 +435,9 @@ async function main() {
         },
         eventCount: events.length,
         pagesScanned,
+        rawEventsScanned,
         stoppedByPageLimit,
+        stoppedBySince,
         nextCursor,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
