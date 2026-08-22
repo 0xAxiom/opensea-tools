@@ -226,6 +226,23 @@ function buildBands(prices, numBands, maxEth = null) {
   return bands;
 }
 
+function firstGapReceipt(prices, bands) {
+  if (prices.length === 0 || bands.length === 0) {
+    return { firstGapEth: null, firstGapPctAboveFloor: null };
+  }
+  const floor = prices[0];
+  for (let i = 1; i < bands.length - 1; i++) {
+    if (bands[i].count === 0 && bands[i - 1].count > 0) {
+      const firstGapEth = bands[i].lo;
+      return {
+        firstGapEth,
+        firstGapPctAboveFloor: floor > 0 ? (firstGapEth / floor - 1) * 100 : null,
+      };
+    }
+  }
+  return { firstGapEth: null, firstGapPctAboveFloor: null };
+}
+
 function bar(count, max, width = 20) {
   if (max === 0 || count === 0) return "░".repeat(width);
   const filled = Math.round((count / max) * width);
@@ -246,14 +263,7 @@ function renderHuman(slug, chain, result, numBands) {
   const bands = buildBands(prices, numBands, maxEth);
   const maxCount = Math.max(...bands.map((b) => b.count));
 
-  // Find first zero-count gap between non-empty bands
-  let firstGapAt = null;
-  for (let i = 1; i < bands.length - 1; i++) {
-    if (bands[i].count === 0 && bands[i - 1].count > 0) {
-      firstGapAt = bands[i].lo;
-      break;
-    }
-  }
+  const { firstGapEth } = firstGapReceipt(prices, bands);
 
   const f = (n) => n.toFixed(4);
   const lines = [
@@ -263,8 +273,8 @@ function renderHuman(slug, chain, result, numBands) {
     maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
-    firstGapAt
-      ? `first gap: ≥${f(firstGapAt)} ETH  (+${((firstGapAt / floor - 1) * 100).toFixed(0)}% above floor)`
+    firstGapEth
+      ? `first gap: ≥${f(firstGapEth)} ETH  (+${((firstGapEth / floor - 1) * 100).toFixed(0)}% above floor)`
       : `no gaps in top ${numBands} price bands`,
     `─────────────────────────────────────────────────────────────────`,
     `price range (ETH)           count   pct   distribution         cum`,
@@ -298,6 +308,7 @@ async function main() {
 
   if (json) {
     const bandData = buildBands(result.prices, bands, maxEth);
+    const gap = firstGapReceipt(result.prices, bandData);
     process.stdout.write(
       JSON.stringify(
         {
@@ -308,6 +319,10 @@ async function main() {
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
+          firstGapEth: gap.firstGapEth === null ? null : parseFloat(gap.firstGapEth.toFixed(6)),
+          firstGapPctAboveFloor: gap.firstGapPctAboveFloor === null
+            ? null
+            : parseFloat(gap.firstGapPctAboveFloor.toFixed(2)),
           pagesScanned: result.pagesScanned,
           nextCursor: result.nextCursor,
           stoppedByPageLimit: result.stoppedByPageLimit,
