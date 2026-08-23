@@ -426,6 +426,8 @@ Floor filters and `--min-volume` run after each candidate is enriched with live 
 JSON for agents: `node tools/trending.mjs --period 1d --limit 50 --max-floor 0.1 --json`
 Liquidity-gated scan: `node tools/trending.mjs --period 7d --limit 100 --min-volume 50 --json`
 
+Each JSON row keeps the legacy dynamic volume fields (`volume_1d`, `volume_7d`, `volume_30d`) and also echoes the selected period as branchable fields: `period`, `period_volume_key`, `period_sales_key`, `period_volume`, and `period_sales`. Agents can now compare a `--period 1d|7d|30d` scan without reconstructing which dynamic key drove ranking/filtering.
+
 ### collection-search
 
 "What's the slug for X?" — all other tools take a collection slug, but agents often don't know it. `collection-search` bridges the gap: given a name keyword (e.g. `"pudgy penguins"`, `normies`), it tries probable slug normalizations via direct API lookup first, then falls back to scanning top-volume collections for keyword matches. Returns floor, 7d volume, and chain alongside each hit.

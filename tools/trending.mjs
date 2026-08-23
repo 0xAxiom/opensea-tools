@@ -233,6 +233,11 @@ async function main() {
     .map((r, idx) => ({
       rank: idx + 1,
       ...r,
+      period,
+      period_volume_key: volKey,
+      period_sales_key: salesKey,
+      period_volume: r[volKey] ?? null,
+      period_sales: r[salesKey] ?? null,
       momentum_pct: momentum(r.volume_1d, r.volume_7d),
     }));
 
