@@ -100,6 +100,15 @@ function listingEth(listing) {
   return Number(BigInt(priceWei)) / 10 ** decimals;
 }
 
+function rarityBand(percent) {
+  if (percent == null) return null;
+  if (percent <= 1) return "top_1";
+  if (percent <= 5) return "top_5";
+  if (percent <= 10) return "top_10";
+  if (percent <= 25) return "top_25";
+  return "common";
+}
+
 async function fetchRarityRank(slug, tokenId, chain, apiKey) {
   // Step 1: get collection to find contract address + total supply
   const colData = await osGet(`/collections/${slug}`, apiKey);
@@ -122,6 +131,10 @@ async function fetchRarityRank(slug, tokenId, chain, apiKey) {
   const rarityRank = nft.rarity?.rank ?? null;
   const rarityScore = nft.rarity?.score ?? null;
   const rarityStrategy = nft.rarity?.strategy_version ?? null;
+  const rarityPercent =
+    rarityRank != null && totalSupply != null && totalSupply > 0
+      ? (rarityRank / totalSupply) * 100
+      : null;
   const imageUrl = nft.image_url ?? nft.image?.url ?? null;
 
   // Step 3: best listing (current ask) — soft fail if not listed
@@ -172,6 +185,9 @@ async function fetchRarityRank(slug, tokenId, chain, apiKey) {
     rarityRank,
     rarityScore,
     rarityStrategy,
+    rarityPercent,
+    rarityBand: rarityBand(rarityPercent),
+    rarestTraits: annotatedTraits.slice(0, 5),
     listingEthVal,
     imageUrl,
     traits: annotatedTraits,

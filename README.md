@@ -299,7 +299,7 @@ traits:        12
 Numerical traits (Level, Pixel Count, etc.) show `n/a` for frequency — they're continuous values,
 not discrete enumerations.
 
-JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`).
+JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`). JSON now includes `rarityPercent`, `rarityBand` (`top_1`, `top_5`, `top_10`, `top_25`, or `common`), and `rarestTraits` so agents can branch on rarity strength without recomputing rank/supply or slicing the full trait table.
 
 `rarity-rank` input is fail-closed before any OpenSea request: unknown flags are rejected, `--chain` must have an explicit non-flag value, extra positionals are rejected, and blank slug/token/chain values are refused.
 
