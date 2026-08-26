@@ -55,8 +55,22 @@ function requireFlagValue(argv, index, flagName) {
 
 function parsePositiveInt(raw, flagName, max) {
   if (!/^[1-9]\d*$/.test(String(raw))) usage(`${flagName} must be a positive integer`);
-  const n = Number.parseInt(raw, 10);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
   return Math.min(max, n);
+}
+
+function parseSlug(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) usage("collection slug cannot be blank");
+  if (value.startsWith("--")) usage(`unknown flag: ${value}`);
+  return value;
+}
+
+function parseCursor(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) usage("--cursor cannot be blank");
+  return value;
 }
 
 function parseArgs(argv) {
@@ -67,10 +81,10 @@ function parseArgs(argv) {
     if (a === "--json") { args.json = true; }
     else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i, "--limit"), "--limit", 100); i++; }
     else if (a === "--pages") { args.pages = parsePositiveInt(requireFlagValue(argv, i, "--pages"), "--pages", 20); i++; }
-    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i, "--cursor"); i++; }
+    else if (a === "--cursor") { args.cursor = parseCursor(requireFlagValue(argv, i, "--cursor")); i++; }
     else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
-    else if (!args.slug) { args.slug = a; }
+    else if (!args.slug) { args.slug = parseSlug(a); }
     else { args.traits.push(a); }
     i++;
   }
@@ -167,6 +181,18 @@ async function fetchTraitFloor(slug, traitObjs, limit, pages, cursor, apiKey) {
     traitFloorEth != null && collectionFloorEth != null && collectionFloorEth > 0
       ? (traitFloorEth - collectionFloorEth) / collectionFloorEth
       : null;
+  const traitFloorDeltaEth =
+    traitFloorEth != null && collectionFloorEth != null
+      ? traitFloorEth - collectionFloorEth
+      : null;
+  const floorComparison =
+    traitFloorDeltaEth == null
+      ? "unknown"
+      : Math.abs(traitFloorDeltaEth) < 1e-12
+        ? "at_floor"
+        : traitFloorDeltaEth > 0
+          ? "premium"
+          : "discount";
 
   return {
     slug,
@@ -174,6 +200,8 @@ async function fetchTraitFloor(slug, traitObjs, limit, pages, cursor, apiKey) {
     filters: { limit, pages, cursor },
     traitFloorEth,
     collectionFloorEth,
+    traitFloorDeltaEth,
+    floorComparison,
     premiumPct: premium != null ? premium * 100 : null,
     listings: items,
     listingsFound: items.length,
@@ -206,7 +234,7 @@ function renderHuman(r) {
     lines.push(`page cap hit:      use JSON nextCursor with --cursor, or raise --pages`);
   }
 
-  if (r.listings.length > 1) {
+  if (r.listings.length > 0) {
     lines.push(``);
     lines.push(`cheapest listings:`);
     for (const item of r.listings) {
