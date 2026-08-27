@@ -212,6 +212,9 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain, startCursor 
 
   const floor = sorted[0]?.totalWei ?? 0n;
   const ceiling = swept[swept.length - 1]?.totalWei ?? 0n;
+  const nextListing = sorted[swept.length] ?? null;
+  const remainingWei = budgetWei - totalWei;
+  const nextShortfallWei = nextListing ? nextListing.totalWei - remainingWei : 0n;
   return {
     sweptCount: swept.length,
     totalEth: weiToEth(totalWei),
@@ -221,6 +224,9 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain, startCursor 
     slippagePct:
       floor && ceiling ? (weiToEth(ceiling) / weiToEth(floor) - 1) * 100 : 0,
     budgetUsedPct: budgetEth > 0 ? (weiToEth(totalWei) / budgetEth) * 100 : 0,
+    remainingBudgetEth: weiToEth(remainingWei),
+    nextListingEth: nextListing ? weiToEth(nextListing.totalWei) : null,
+    nextListingShortfallEth: nextListing ? weiToEth(nextShortfallWei > 0n ? nextShortfallWei : 0n) : null,
     tokenIds: swept.map((s) => s.tokenId),
     contract: swept[0]?.contract || null,
     pagesScanned: pages,
@@ -238,6 +244,7 @@ function renderHuman(slug, budgetEth, r, chain) {
     `─────────────────────────────────────────────────────`,
     `sweepable:   ${r.sweptCount} NFTs`,
     `total cost:  ${r.totalEth.toFixed(4)} ETH (${r.budgetUsedPct.toFixed(1)}% of budget)`,
+    `remaining:   ${r.remainingBudgetEth.toFixed(4)} ETH`,
     `avg price:   ${r.avgEth.toFixed(4)} ETH`,
     `floor:       ${r.floorEth.toFixed(4)} ETH`,
     `ceiling:     ${r.ceilingEth.toFixed(4)} ETH (most expensive item swept)`,
@@ -245,6 +252,14 @@ function renderHuman(slug, budgetEth, r, chain) {
     `scanned:     ${r.listingsSeen} listings across ${r.pagesScanned} pages (${r.uniqueTokens} unique tokens)`,
     `─────────────────────────────────────────────────────`,
   ];
+  if (r.nextListingEth != null) {
+    const shortfall = r.nextListingShortfallEth ?? 0;
+    lines.push(
+      shortfall > 0
+        ? `next NFT:   ${r.nextListingEth.toFixed(4)} ETH (+${shortfall.toFixed(4)} ETH over remaining budget)`
+        : `next NFT:   ${r.nextListingEth.toFixed(4)} ETH (fits remaining budget)`,
+    );
+  }
   if (r.nextCursor) {
     lines.push(`resume:     next page available in JSON as nextCursor (use --cursor)`);
   } else if (r.stoppedByBudgetHeuristic) {
