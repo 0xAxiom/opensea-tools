@@ -23,6 +23,7 @@ const SORT_FIELDS = {
   volume7d: "volume7dEth",
   volume30d: "volume30dEth",
   momentum: "momentum24hVs7dPct",
+  distribution: "ownerDistributionPct",
   owners: "owners",
   supply: "totalSupply",
   sales24h: "sales24h",
@@ -47,7 +48,7 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|owners|supply|sales24h|bid] [--asc] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
       `       collection-stats pudgypenguins azuki boredapeyachtclub --sort momentum --json\n` +
       `       collection-stats normies pudgypenguins --sort floor --asc\n`,
@@ -152,6 +153,10 @@ async function fetchStats(slug, apiKey) {
     .sort((a, b) => b - a);
 
   const momentum24hVs7d = momentumReceipt(d1.volume, d7.volume);
+  const ownerDistributionPct =
+    s.num_owners != null && col.total_supply != null && Number(col.total_supply) > 0
+      ? (Number(s.num_owners) / Number(col.total_supply)) * 100
+      : null;
 
   return {
     slug,
@@ -160,6 +165,7 @@ async function fetchStats(slug, apiKey) {
     contract: col.contracts?.[0]?.address || null,
     totalSupply: col.total_supply ?? null,
     owners: s.num_owners ?? null,
+    ownerDistributionPct,
     floorEth: d1.floor_price ?? s.floor_price ?? null,
     floorUsd: d1.floor_price_usd ?? s.floor_price_usd ?? null,
     volume24hEth: d1.volume ?? null,
