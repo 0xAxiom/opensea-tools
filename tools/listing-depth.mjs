@@ -243,6 +243,17 @@ function firstGapReceipt(prices, bands) {
   return { firstGapEth: null, firstGapPctAboveFloor: null };
 }
 
+function floorDepthReceipt(prices, bands) {
+  if (prices.length === 0 || bands.length === 0) {
+    return { floorBandCount: 0, floorBandPct: null };
+  }
+  const floorBandCount = bands[0]?.count ?? 0;
+  return {
+    floorBandCount,
+    floorBandPct: (floorBandCount / prices.length) * 100,
+  };
+}
+
 function bar(count, max, width = 20) {
   if (max === 0 || count === 0) return "░".repeat(width);
   const filled = Math.round((count / max) * width);
@@ -264,6 +275,7 @@ function renderHuman(slug, chain, result, numBands) {
   const maxCount = Math.max(...bands.map((b) => b.count));
 
   const { firstGapEth } = firstGapReceipt(prices, bands);
+  const { floorBandCount, floorBandPct } = floorDepthReceipt(prices, bands);
 
   const f = (n) => n.toFixed(4);
   const lines = [
@@ -272,6 +284,7 @@ function renderHuman(slug, chain, result, numBands) {
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
     maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    `floor band: ${floorBandCount} listings (${floorBandPct.toFixed(0)}% of shown book)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
     firstGapEth
       ? `first gap: ≥${f(firstGapEth)} ETH  (+${((firstGapEth / floor - 1) * 100).toFixed(0)}% above floor)`
@@ -309,6 +322,7 @@ async function main() {
   if (json) {
     const bandData = buildBands(result.prices, bands, maxEth);
     const gap = firstGapReceipt(result.prices, bandData);
+    const floorDepth = floorDepthReceipt(result.prices, bandData);
     process.stdout.write(
       JSON.stringify(
         {
@@ -319,6 +333,10 @@ async function main() {
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
+          floorBandCount: floorDepth.floorBandCount,
+          floorBandPct: floorDepth.floorBandPct === null
+            ? null
+            : parseFloat(floorDepth.floorBandPct.toFixed(2)),
           firstGapEth: gap.firstGapEth === null ? null : parseFloat(gap.firstGapEth.toFixed(6)),
           firstGapPctAboveFloor: gap.firstGapPctAboveFloor === null
             ? null
