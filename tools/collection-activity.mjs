@@ -284,7 +284,7 @@ function matchesFilter(ev, types, priceFilter = {}) {
   return false;
 }
 
-async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null) {
+async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null, chain = "ethereum") {
   const events = [];
   let cursor = startCursor;
   const perPage = Math.min(limit, 50);
@@ -295,7 +295,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
   let stoppedBySince = false;
 
   while (events.length < limit && pagesScanned < maxPages) {
-    const qs = new URLSearchParams({ limit: String(perPage) });
+    const qs = new URLSearchParams({ limit: String(perPage), chain });
     if (apiFilter) qs.set("event_type", apiFilter);
     if (cursor) qs.set("next", cursor);
 
@@ -400,7 +400,7 @@ async function main() {
   };
   const [colName, activity] = await Promise.all([
     fetchCollectionName(args.slug, key),
-    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor),
+    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor, args.chain),
   ]);
   const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor } = activity;
   const events = sortEvents(activity.events, args.sort);
@@ -424,6 +424,7 @@ async function main() {
         collection: colName,
         filters: {
           types: args.types,
+          chain: args.chain,
           minEth: args.minEth,
           maxEth: args.maxEth,
           since: args.since?.label ?? null,
