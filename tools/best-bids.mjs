@@ -225,7 +225,9 @@ async function run() {
   }
 
   const bestBid = bids[0]?.eth ?? 0;
-  const spreadPct = floorEth ? ((floorEth - bestBid) / floorEth) * 100 : null;
+  const floorBidGapEth = floorEth !== null ? floorEth - bestBid : null;
+  const floorBidGapPct = floorEth ? (floorBidGapEth / floorEth) * 100 : null;
+  const spreadPct = floorBidGapPct;
   const prices = bids.map((b) => b.eth);
   const sorted = prices.slice().sort((a, b) => a - b);
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
@@ -239,6 +241,8 @@ async function run() {
           collection: slug,
           floor_eth: floorEth,
           best_bid_eth: bestBid,
+          floor_bid_gap_eth: floorBidGapEth !== null ? parseFloat(floorBidGapEth.toFixed(4)) : null,
+          floor_bid_gap_pct: floorBidGapPct !== null ? parseFloat(floorBidGapPct.toFixed(2)) : null,
           spread_pct: spreadPct !== null ? parseFloat(spreadPct.toFixed(2)) : null,
           bid_count: bids.length,
           median_bid_eth: parseFloat(median.toFixed(4)),
@@ -273,6 +277,8 @@ async function run() {
         `bid/ask spread:  ${sign}${spreadPct.toFixed(1)}%  ` +
           `(best bid is ${Math.abs(spreadPct).toFixed(1)}% ${spreadPct >= 0 ? "below" : "above"} floor)\n`,
       );
+      const gapSign = floorBidGapEth >= 0 ? "shortfall" : "surplus";
+      process.stdout.write(`floor bid gap: ${fmtEth(Math.abs(floorBidGapEth))} ${gapSign}\n`);
     }
   } else {
     process.stdout.write(`best bid:  ${fmtEth(bestBid)}\n`);
