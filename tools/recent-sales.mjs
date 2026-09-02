@@ -232,6 +232,7 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, fil
     pagesScanned: pages,
     nextCursor: cursor,
     stoppedByPageLimit: Boolean(cursor && sales.length < limit && pages >= maxPages),
+    stoppedBySince: reachedSinceBoundary,
   };
 }
 
@@ -257,7 +258,7 @@ async function run() {
     resolveCollectionName(slug, apiKey),
     fetchSales(slug, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
   ]);
-  const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit } = page;
+  const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit, stoppedBySince } = page;
 
   if (sales.length === 0) {
     if (json) {
@@ -270,6 +271,7 @@ async function run() {
         pagesScanned,
         nextCursor,
         stoppedByPageLimit,
+        stoppedBySince,
         sales: [],
       }, null, 2) + "\n");
     } else {
@@ -305,6 +307,7 @@ async function run() {
           pagesScanned,
           nextCursor,
           stoppedByPageLimit,
+          stoppedBySince,
           ethStats:
             ethSales.length > 0
               ? { totalVol, avgPrice, medianPrice: median, high, low, count: ethSales.length }
