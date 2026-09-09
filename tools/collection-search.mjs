@@ -63,6 +63,14 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
+  return value;
+}
+
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  const supported = new Set(["ethereum", "base", "polygon"]);
+  if (!supported.has(value)) usage(`--chain must be one of: ${[...supported].join(", ")}`);
   return value;
 }
 
@@ -88,7 +96,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain");
+    else if (a === "--chain") args.chain = parseChain(requireFlagValue(argv, i++, "--chain"));
     else if (a === "--limit") args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 200);
     else if (a === "--min-floor") args.minFloor = parseEthAmount(requireFlagValue(argv, i++, "--min-floor"), "--min-floor");
     else if (a === "--max-floor") args.maxFloor = parseEthAmount(requireFlagValue(argv, i++, "--max-floor"), "--max-floor");
@@ -96,7 +104,8 @@ function parseArgs(argv) {
     else if (!args.query) args.query = a;
     else usage(`unexpected argument: ${a}`);
   }
-  if (!args.query) usage("query required");
+  if (!args.query || !String(args.query).trim()) usage("query required");
+  args.query = String(args.query).trim();
   if (args.minFloor != null && args.maxFloor != null && args.minFloor > args.maxFloor) {
     usage("--min-floor cannot be greater than --max-floor");
   }
