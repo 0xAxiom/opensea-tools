@@ -272,6 +272,7 @@ function computeRealizedPnl(buys, sells) {
         buyPrice: buy.price,
         sellPrice: sell.price,
         pnl: sell.price - buy.price,
+        roiPct: ((sell.price - buy.price) / buy.price) * 100,
         buyDate: buy.date,
         sellDate: sell.date,
       });
@@ -299,6 +300,12 @@ function computeOpenPositions(buys, sells) {
 function fEth(n, sign = false) {
   if (n == null) return "n/a";
   const s = n.toFixed(4);
+  return sign ? (n >= 0 ? `+${s}` : s) : s;
+}
+
+function pct(n, sign = false) {
+  if (n == null || !Number.isFinite(n)) return "n/a";
+  const s = `${n.toFixed(1)}%`;
   return sign ? (n >= 0 ? `+${s}` : s) : s;
 }
 
@@ -404,13 +411,18 @@ async function main() {
   const losses = realizedWithBasis.filter((r) => r.pnl <= 0).length;
   const winRate = realizedWithBasis.length > 0 ? Math.round((wins / realizedWithBasis.length) * 100) : null;
 
+  const realizedRoiPct = totalIn > 0 ? (totalRealized / totalIn) * 100 : null;
+
   const openCostBasis = open.reduce((s, p) => s + (p.buyPrice ?? 0), 0);
   const openFloorValue = open.reduce((s, p) => {
     const floor = floorMap.get(p.slug);
     return s + (floor != null ? floor : p.buyPrice ?? 0);
   }, 0);
   const totalUnrealized = openFloorValue - openCostBasis;
+  const unrealizedRoiPct = openCostBasis > 0 ? (totalUnrealized / openCostBasis) * 100 : null;
   const totalNet = totalRealized + totalUnrealized;
+  const totalCostBasis = totalIn + openCostBasis;
+  const totalNetRoiPct = totalCostBasis > 0 ? (totalNet / totalCostBasis) * 100 : null;
 
   // Top wins / losses
   const sortedByPnl = [...realizedWithBasis].sort((a, b) => b.pnl - a.pnl);
@@ -434,6 +446,7 @@ async function main() {
         totalIn,
         totalOut,
         net: totalRealized,
+        roiPct: realizedRoiPct,
         wins,
         losses,
         winRate,
@@ -444,8 +457,11 @@ async function main() {
         costBasis: openCostBasis,
         floorValue: openFloorValue,
         net: totalUnrealized,
+        roiPct: unrealizedRoiPct,
       },
       totalNet,
+      totalCostBasis,
+      totalNetRoiPct,
       topWins,
       topLosses,
       positions: realized,
@@ -454,6 +470,10 @@ async function main() {
         currentFloor: floorMap.get(p.slug) ?? null,
         unrealizedPnl:
           floorMap.get(p.slug) != null ? floorMap.get(p.slug) - (p.buyPrice ?? 0) : null,
+        unrealizedRoiPct:
+          floorMap.get(p.slug) != null && p.buyPrice > 0
+            ? ((floorMap.get(p.slug) - p.buyPrice) / p.buyPrice) * 100
+            : null,
       })),
     };
     if (colBreakdown) out.byCollection = colBreakdown;
@@ -475,7 +495,7 @@ async function main() {
   if (realizedWithBasis.length > 0) {
     console.log(`  total in:    ${fEth(totalIn)} ETH     total out:  ${fEth(totalOut)} ETH`);
     console.log(
-      `  realized:    ${fEth(totalRealized, true)} ETH     win rate:   ${winRate}%  (${wins}W / ${losses}L)`,
+      `  realized:    ${fEth(totalRealized, true)} ETH (${pct(realizedRoiPct, true)})     win rate:   ${winRate}%  (${wins}W / ${losses}L)`,
     );
   } else {
     console.log(`  (no matched buy/sell pairs in ${events.length} events)`);
@@ -490,20 +510,20 @@ async function main() {
     console.log(
       `  cost basis:   ${fEth(openCostBasis)} ETH     floor value: ${fEth(openFloorValue)} ETH  (${floorsKnown}/${open.length} floors fetched)`,
     );
-    console.log(`  unrealized:   ${fEth(totalUnrealized, true)} ETH`);
+    console.log(`  unrealized:   ${fEth(totalUnrealized, true)} ETH (${pct(unrealizedRoiPct, true)})`);
   } else {
     console.log(`  (no open positions)`);
   }
   console.log();
 
-  console.log(`TOTAL NET P&L:  ${fEth(totalNet, true)} ETH`);
+  console.log(`TOTAL NET P&L:  ${fEth(totalNet, true)} ETH (${pct(totalNetRoiPct, true)})`);
 
   if (topWins.length > 0) {
     console.log();
     console.log(`Top ${topWins.length} win${topWins.length !== 1 ? "s" : ""}:`);
     for (const p of topWins) {
       const label = shortKey(p.key).padEnd(26);
-      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH)`);
+      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH, ${pct(p.roiPct, true)})`);
     }
   }
 
@@ -512,7 +532,7 @@ async function main() {
     console.log(`Top ${topLosses.length} loss${topLosses.length !== 1 ? "es" : ""}:`);
     for (const p of topLosses) {
       const label = shortKey(p.key).padEnd(26);
-      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH)`);
+      console.log(`  ${label}  bought ${fEth(p.buyPrice)} → sold ${fEth(p.sellPrice)}  (${fEth(p.pnl, true)} ETH, ${pct(p.roiPct, true)})`);
     }
   }
 

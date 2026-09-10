@@ -370,20 +370,20 @@ events analyzed: 100   buys: 34 tokens   sells: 28 tokens   open: 6
 
 REALIZED P&L  (28 closed positions)
   total in:    52.1400 ETH     total out:  67.8300 ETH
-  realized:    +15.6900 ETH     win rate:   71%  (20W / 8L)
+  realized:    +15.6900 ETH (+30.1%)     win rate:   71%  (20W / 8L)
 
 UNREALIZED P&L  (6 open positions, vs. collection floor)
   cost basis:   8.4200 ETH     floor value: 9.1500 ETH  (4/6 floors fetched)
-  unrealized:   +0.7300 ETH
+  unrealized:   +0.7300 ETH (+8.7%)
 
-TOTAL NET P&L:  +16.4200 ETH
+TOTAL NET P&L:  +16.4200 ETH (+27.1%)
 
 Top 5 wins:
-  boredapeyachtclub#4231    bought 8.5000 → sold 14.2000  (+5.7000 ETH)
-  pudgypenguins#8348        bought 3.1000 → sold  6.4000  (+3.3000 ETH)
+  boredapeyachtclub#4231    bought 8.5000 → sold 14.2000  (+5.7000 ETH, +67.1%)
+  pudgypenguins#8348        bought 3.1000 → sold  6.4000  (+3.3000 ETH, +106.5%)
 
 Top 2 losses:
-  azuki#1201                bought 5.2000 → sold  3.8000  (-1.4000 ETH)
+  azuki#1201                bought 5.2000 → sold  3.8000  (-1.4000 ETH, -26.9%)
 ──────────────────────────────────────────────────────────────────
 note: capped at --limit 100 events; increase for fuller history
 ```
@@ -394,7 +394,7 @@ Wallet input is fail-closed: the address must be a 20-byte EVM address, `--chain
 
 Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
 
-JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, plus `topWins` / `topLosses` arrays so agents can branch on the strongest positions without scraping the human table. Resume older sale-event pages without recomputing page 1:
+JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, realized/unrealized/net ROI percentages (`realized.roiPct`, `unrealized.roiPct`, `totalNetRoiPct`), plus per-position `roiPct` in `topWins` / `topLosses` so agents can rank capital efficiency without scraping or recomputing the human table. Resume older sale-event pages without recomputing page 1:
 ```
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --by-collection --json
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --cursor "$NEXT_CURSOR" --by-collection --json
