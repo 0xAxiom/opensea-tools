@@ -35,6 +35,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const OS_BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 // Top-level API event_type values
 const API_TYPES = ["sale", "order", "transfer"];
@@ -76,6 +77,7 @@ function usage(msg) {
       "  --pages caps API pagination after filters; raise it for sparse filters\n" +
       "  --cursor resumes from JSON nextCursor when a filtered scan hits its page cap\n" +
       "  --wallet filters to events involving the address as buyer, seller, maker, from, or to\n" +
+      "  --chain supports ethereum, base, or polygon and is normalized before any OpenSea request\n" +
       "  --sort newest|oldest controls the filtered event order (default: newest)\n" +
       "  --min-eth / --max-eth filter priced events; unpriced transfers/orders are excluded when set\n" +
       "  ETH filters must be full-string non-negative decimals and min cannot exceed max\n" +
@@ -128,6 +130,15 @@ function parseWallet(raw) {
   return value;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   const args = {
     slug: null,
@@ -147,7 +158,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain") args.chain = requireFlagValue(argv, i++, "--chain").trim();
+    else if (a === "--chain") args.chain = parseChain(requireFlagValue(argv, i++, "--chain"));
     else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
     else if (a === "--min-eth") args.minEth = parseEthAmount(requireFlagValue(argv, i++, "--min-eth"), "--min-eth");
     else if (a === "--max-eth") args.maxEth = parseEthAmount(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
