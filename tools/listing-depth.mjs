@@ -63,6 +63,7 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -98,17 +99,17 @@ function parseArgs(argv) {
     } else if (a === "--pages") {
       maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
     } else if (a === "--cursor") {
-      cursor = requireFlagValue(argv, i++, "--cursor");
+      cursor = requireFlagValue(argv, i++, "--cursor").trim();
     } else if (a === "--max-eth") {
       maxEth = parsePositiveEth(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
     } else if (a === "--chain") {
-      chain = requireFlagValue(argv, i++, "--chain").toLowerCase();
+      chain = requireFlagValue(argv, i++, "--chain").trim().toLowerCase();
     } else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
-    else if (slug === null) slug = a;
+    else if (slug === null) slug = String(a).trim();
     else usage(`unexpected argument: ${a}`);
   }
-  if (!slug) usage("need <slug>");
+  if (!slug) usage("need non-empty <slug>");
   if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
   return { slug, bands, maxPages, cursor, maxEth, chain, json };
 }
@@ -140,11 +141,12 @@ function priceListing(listing, weth) {
   return { tokenId, totalWei };
 }
 
-async function fetchPage(slug, apiKey, cursor) {
+async function fetchPage(slug, chain, apiKey, cursor) {
   const url = new URL(
     `https://api.opensea.io/api/v2/listings/collection/${encodeURIComponent(slug)}/best`,
   );
   url.searchParams.set("limit", "50");
+  url.searchParams.set("chain", chain);
   if (cursor) url.searchParams.set("next", cursor);
   const res = await fetch(url, {
     headers: { "X-API-KEY": apiKey, accept: "application/json" },
@@ -156,7 +158,7 @@ async function fetchPage(slug, apiKey, cursor) {
   return res.json();
 }
 
-async function fetchDepth(slug, apiKey, weth, maxPages, startCursor, maxEth) {
+async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxEth) {
   const seen = new Map(); // tokenId -> lowestWei (dedupe per token)
   let cursor = startCursor || "";
   let pages = 0;
@@ -164,7 +166,7 @@ async function fetchDepth(slug, apiKey, weth, maxPages, startCursor, maxEth) {
   process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
 
   while (pages < maxPages) {
-    const page = await fetchPage(slug, apiKey, cursor);
+    const page = await fetchPage(slug, chain, apiKey, cursor);
     pages++;
     for (const l of page.listings || []) {
       const priced = priceListing(l, weth);
@@ -317,7 +319,7 @@ async function main() {
   const weth = WETH_BY_CHAIN[chain];
   const apiKey = loadKey();
 
-  const result = await fetchDepth(slug, apiKey, weth, maxPages, cursor, maxEth);
+  const result = await fetchDepth(slug, chain, apiKey, weth, maxPages, cursor, maxEth);
 
   if (json) {
     const bandData = buildBands(result.prices, bands, maxEth);
@@ -328,7 +330,7 @@ async function main() {
         {
           slug,
           chain,
-          filters: { bands, pages: maxPages, cursor, maxEth },
+          filters: { bands, pages: maxPages, cursor, maxEth, chain },
           floor: result.prices[0] ?? null,
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
