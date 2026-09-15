@@ -48,6 +48,7 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -85,10 +86,13 @@ function parseArgs(argv) {
     } else if (a === "--max-bid") {
       maxBid = parseEthAmount(requireFlagValue(argv, i++, "--max-bid"), "--max-bid");
     } else if (a === "--cursor") {
-      cursor = requireFlagValue(argv, i++, "--cursor");
+      cursor = requireFlagValue(argv, i++, "--cursor").trim();
     } else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
-    else if (!slug) slug = a;
+    else if (!slug) {
+      slug = String(a).trim();
+      if (!slug) usage("collection slug required");
+    }
     else usage(`unexpected argument: ${a}`);
   }
 
@@ -191,7 +195,7 @@ async function run() {
   }
 
   // Parse bids: filter to ERC20 (WETH) or native ETH offers, extract amount
-  const bids = offers
+  const parsedOffers = offers
     .map((o) => {
       const params = o.protocol_data?.parameters;
       if (!params) return null;
@@ -209,7 +213,11 @@ async function run() {
         chain: o.chain ?? "ethereum",
       };
     })
-    .filter(Boolean)
+    .filter(Boolean);
+
+  const filteredOutBelowMinBid = minBid == null ? 0 : parsedOffers.filter((b) => b.eth < minBid).length;
+  const filteredOutAboveMaxBid = maxBid == null ? 0 : parsedOffers.filter((b) => b.eth > maxBid).length;
+  const bids = parsedOffers
     .filter((b) => {
       if (minBid != null && b.eth < minBid) return false;
       if (maxBid != null && b.eth > maxBid) return false;
@@ -245,6 +253,10 @@ async function run() {
           floor_bid_gap_pct: floorBidGapPct !== null ? parseFloat(floorBidGapPct.toFixed(2)) : null,
           spread_pct: spreadPct !== null ? parseFloat(spreadPct.toFixed(2)) : null,
           bid_count: bids.length,
+          offers_seen: offers.length,
+          offers_priced_eth: parsedOffers.length,
+          filtered_out_below_min_bid: filteredOutBelowMinBid,
+          filtered_out_above_max_bid: filteredOutAboveMaxBid,
           median_bid_eth: parseFloat(median.toFixed(4)),
           bid_depth_bands: bands.map((band) => ({
             lo_eth: parseFloat(band.lo.toFixed(4)),
@@ -288,6 +300,7 @@ async function run() {
     const lo = minBid != null ? `${minBid.toFixed(4)} ETH` : "0 ETH";
     const hi = maxBid != null ? `${maxBid.toFixed(4)} ETH` : "∞";
     process.stdout.write(`bid filter:  ${lo} – ${hi}\n`);
+    process.stdout.write(`filtered out: ${filteredOutBelowMinBid} below min, ${filteredOutAboveMaxBid} above max\n`);
   }
 
   if (bands.length > 1) {
