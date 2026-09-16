@@ -137,11 +137,12 @@ function priceListing(listing, weth) {
   return { tokenId, contract, totalWei };
 }
 
-async function fetchPage(slug, apiKey, cursor) {
+async function fetchPage(slug, apiKey, cursor, chain) {
   const url = new URL(
     `https://api.opensea.io/api/v2/listings/collection/${encodeURIComponent(slug)}/best`,
   );
   url.searchParams.set("limit", "50");
+  url.searchParams.set("chain", chain);
   if (cursor) url.searchParams.set("next", cursor);
   const res = await fetch(url, { headers: { "X-API-KEY": apiKey, accept: "application/json" } });
   if (!res.ok) {
@@ -163,7 +164,7 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain, startCursor 
   let stoppedByBudgetHeuristic = false;
 
   while (pages < maxPages) {
-    const page = await fetchPage(slug, apiKey, cursor);
+    const page = await fetchPage(slug, apiKey, cursor, chain);
     pages++;
     const listings = page.listings || [];
     listingsSeen += listings.length;
