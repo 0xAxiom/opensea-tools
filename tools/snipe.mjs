@@ -244,15 +244,34 @@ async function main() {
 
   // Apply rarity and price discipline filters. `--max-premium` keeps the tool
   // honest: rare is not a snipe if it is already priced far above floor.
-  const filtered = minRank != null
-    ? enriched.filter((e) => e.rank != null && e.rank <= minRank)
-    : enriched;
+  const filterCounts = {
+    listings_enriched: enriched.length,
+    filtered_out_by_rarity: 0,
+    filtered_out_above_max_premium: 0,
+    filtered_out_above_max_price: 0,
+  };
 
-  const priceFiltered = filtered.filter((e) => {
-    if (args.maxPremium != null && (e.vsFloor == null || e.vsFloor > args.maxPremium)) return false;
-    if (args.maxPrice != null && e.priceEth > args.maxPrice) return false;
-    return true;
-  });
+  const rarityFiltered = [];
+  for (const e of enriched) {
+    if (minRank != null && (e.rank == null || e.rank > minRank)) {
+      filterCounts.filtered_out_by_rarity += 1;
+      continue;
+    }
+    rarityFiltered.push(e);
+  }
+
+  const priceFiltered = [];
+  for (const e of rarityFiltered) {
+    if (args.maxPremium != null && (e.vsFloor == null || e.vsFloor > args.maxPremium)) {
+      filterCounts.filtered_out_above_max_premium += 1;
+      continue;
+    }
+    if (args.maxPrice != null && e.priceEth > args.maxPrice) {
+      filterCounts.filtered_out_above_max_price += 1;
+      continue;
+    }
+    priceFiltered.push(e);
+  }
 
   const rankedSteals = [...priceFiltered]
     .filter((e) => e.steal_score != null)
@@ -266,7 +285,8 @@ async function main() {
           chain: args.chain,
           floor,
           totalSupply,
-          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
+          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, effectiveMinRank: minRank, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
+          filterCounts,
           listingsSeen,
           nextCursor,
           steal_score_note: "0-100-ish heuristic: rarity percentile weighted up, floor premium penalized, discounts rewarded",
@@ -294,6 +314,16 @@ async function main() {
   }
   if (args.maxPrice != null) {
     console.log(`filter: price <= ${args.maxPrice} ETH`);
+  }
+  const totalFiltered = filterCounts.filtered_out_by_rarity
+    + filterCounts.filtered_out_above_max_premium
+    + filterCounts.filtered_out_above_max_price;
+  if (totalFiltered > 0) {
+    console.log(
+      `filtered out: ${filterCounts.filtered_out_by_rarity} rarity, ` +
+      `${filterCounts.filtered_out_above_max_premium} premium, ` +
+      `${filterCounts.filtered_out_above_max_price} price`,
+    );
   }
   console.log(sep);
 
