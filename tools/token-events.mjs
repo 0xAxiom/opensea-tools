@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 function loadKey() {
   try {
@@ -149,7 +150,11 @@ function parseArgs(argv) {
     else usage(`unexpected argument: ${a}`);
   }
   if (args.chain.startsWith("-")) usage("--chain requires a value");
-  if (!args.chain.trim()) usage("--chain requires a non-empty value");
+  args.chain = args.chain.trim().toLowerCase();
+  if (!args.chain) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(args.chain)) {
+    usage(`--chain must be one of ${Array.from(SUPPORTED_CHAINS).join(", ")}`);
+  }
   if (args.minEth != null && args.maxEth != null && args.minEth > args.maxEth) {
     usage("--min-eth cannot be greater than --max-eth");
   }
