@@ -28,6 +28,7 @@ const SORT_FIELDS = {
   supply: "totalSupply",
   sales24h: "sales24h",
   bid: "bidFloorEth",
+  liquidity: "bidToFloorPct",
 };
 
 function loadKey() {
@@ -48,10 +49,10 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid] [--asc] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid|liquidity] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
       `       collection-stats pudgypenguins azuki boredapeyachtclub --sort momentum --json\n` +
-      `       collection-stats normies pudgypenguins --sort floor --asc\n`,
+      `       collection-stats normies pudgypenguins --sort liquidity --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -117,6 +118,25 @@ function momentumReceipt(val24h, val7d) {
   return { dailyAvg7dEth, deltaPct, direction };
 }
 
+function liquidityReceipt(floorEth, bidFloorEth) {
+  if (floorEth == null || bidFloorEth == null || floorEth <= 0) {
+    return {
+      floorBidGapEth: null,
+      floorBidGapPct: null,
+      bidToFloorPct: null,
+      liquidityStatus: "unknown",
+    };
+  }
+  const floorBidGapEth = floorEth - bidFloorEth;
+  const floorBidGapPct = (floorBidGapEth / floorEth) * 100;
+  const bidToFloorPct = (bidFloorEth / floorEth) * 100;
+  let liquidityStatus = "thin";
+  if (floorBidGapEth < 0) liquidityStatus = "bid_above_floor";
+  else if (floorBidGapPct <= 10) liquidityStatus = "tight";
+  else if (floorBidGapPct <= 30) liquidityStatus = "wide";
+  return { floorBidGapEth, floorBidGapPct, bidToFloorPct, liquidityStatus };
+}
+
 async function fetchStats(slug, apiKey) {
   const [col, stats, offers] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey),
@@ -157,6 +177,9 @@ async function fetchStats(slug, apiKey) {
     s.num_owners != null && col.total_supply != null && Number(col.total_supply) > 0
       ? (Number(s.num_owners) / Number(col.total_supply)) * 100
       : null;
+  const floorEth = d1.floor_price ?? s.floor_price ?? null;
+  const bidFloorEth = topBids[0] ?? null;
+  const liquidity = liquidityReceipt(floorEth, bidFloorEth);
 
   return {
     slug,
@@ -166,7 +189,7 @@ async function fetchStats(slug, apiKey) {
     totalSupply: col.total_supply ?? null,
     owners: s.num_owners ?? null,
     ownerDistributionPct,
-    floorEth: d1.floor_price ?? s.floor_price ?? null,
+    floorEth,
     floorUsd: d1.floor_price_usd ?? s.floor_price_usd ?? null,
     volume24hEth: d1.volume ?? null,
     volumeUsd24h: d1.volume_usd ?? null,
@@ -184,7 +207,11 @@ async function fetchStats(slug, apiKey) {
     creatorRoyaltyPct,
     protocolFeePct,
     topBidsEth: topBids,
-    bidFloorEth: topBids[0] ?? null,
+    bidFloorEth,
+    floorBidGapEth: liquidity.floorBidGapEth,
+    floorBidGapPct: liquidity.floorBidGapPct,
+    bidToFloorPct: liquidity.bidToFloorPct,
+    liquidityStatus: liquidity.liquidityStatus,
   };
 }
 
@@ -225,6 +252,7 @@ function renderHuman(s) {
     `24h sales:   ${i(s.sales24h)}   avg: ${f(s.avgPrice24hEth)} ETH`,
     ``,
     `top bids:    ${s.topBidsEth.length ? s.topBidsEth.map((b) => b.toFixed(4) + " ETH").join(" | ") : "no bids"}`,
+    `bid depth:   ${s.liquidityStatus}${s.floorBidGapEth != null ? `  gap ${s.floorBidGapEth >= 0 ? "-" : "+"}${Math.abs(s.floorBidGapEth).toFixed(4)} ETH (${Math.abs(s.floorBidGapPct).toFixed(1)}% ${s.floorBidGapEth >= 0 ? "below floor" : "above floor"})` : ""}`,
     `─────────────────────────────────────────────────────`,
   ];
   return lines.join("\n");
