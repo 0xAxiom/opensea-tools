@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const OS_BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 const PERIOD_KEY = {
   "1d": "one_day_volume",
@@ -75,6 +76,15 @@ function parseEthFlag(name, raw) {
   return n;
 }
 
+function parseChain(raw) {
+  const value = requireFlagValue("--chain", raw).trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   let period = "7d";
   let limit = 15;
@@ -95,8 +105,7 @@ function parseArgs(argv) {
     } else if (a === "--limit") {
       limit = parsePositiveIntFlag("--limit", argv[++i], 100);
     } else if (a === "--chain") {
-      chain = requireFlagValue("--chain", argv[++i]);
-      if (!chain) usage("--chain requires a value");
+      chain = parseChain(argv[++i]);
     } else if (a === "--min-floor") {
       minFloor = parseEthFlag("--min-floor", argv[++i]);
     } else if (a === "--max-floor") {

@@ -419,8 +419,8 @@ trendings  *  ethereum  *  top 8 by 7d volume
 24h momentum vs 7d daily avg  |  ^^ >+50%  ^ +10-50%  -> flat  v -50%  vv <-50%
 ```
 
-Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum), `--min-floor ETH`, `--max-floor ETH`, `--min-volume ETH`, `--json`.
-`trending` input is fail-closed before any OpenSea request: `--limit` must be a full-string positive integer, ETH filters must be full-string non-negative amounts, missing flag values cannot consume another flag, unknown flags are rejected, and `--min-floor` cannot exceed `--max-floor`.
+Flags: `--period 1d|7d|30d` (default 7d), `--limit N` (default 15, max 100), `--chain <chain>` (default ethereum; allowed `ethereum`, `base`, `polygon`), `--min-floor ETH`, `--max-floor ETH`, `--min-volume ETH`, `--json`.
+`trending` input is fail-closed before any OpenSea request: `--chain` is trimmed, lowercased, and restricted to `ethereum`, `base`, or `polygon`; `--limit` must be a full-string positive integer, ETH filters must be full-string non-negative amounts, missing flag values cannot consume another flag, unknown flags are rejected, and `--min-floor` cannot exceed `--max-floor`.
 Floor filters and `--min-volume` run after each candidate is enriched with live collection stats, so use a larger `--limit` when hunting for cheap, premium, or high-liquidity movers inside a sparse band.
 
 JSON for agents: `node tools/trending.mjs --period 1d --limit 50 --max-floor 0.1 --json`
