@@ -5,7 +5,7 @@
 // Complements collection-stats (static snapshot) with real transaction data.
 //
 // usage:
-//   node recent-sales.mjs <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]
+//   node recent-sales.mjs <slug> [--chain ethereum|base|polygon] [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]
 //   node recent-sales.mjs normies
 //   node recent-sales.mjs pudgypenguins --limit 50 --json
 //   node recent-sales.mjs normies --min-price 0.3 --max-price 0.6 --since 24h --json
@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 
 const OS_BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 function loadKey() {
   // Try macOS keychain first (same pattern as other tools in this lane)
@@ -37,12 +38,13 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: recent-sales <slug> [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]\n` +
+    `usage: recent-sales <slug> [--chain ethereum|base|polygon] [--limit N] [--pages N] [--cursor TOKEN] [--min-price ETH] [--max-price ETH] [--since 24h] [--json]\n` +
       `       recent-sales normies\n` +
       `       recent-sales pudgypenguins --limit 50\n` +
       `       recent-sales normies --min-price 0.3 --max-price 0.6 --since 24h --json\n` +
       `       recent-sales normies --cursor <nextCursor> --json\n` +
-      `       --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n`,
+      `       --since accepts relative windows with s/m/h/d suffixes, e.g. 30m, 6h, 2d\n` +
+      `       --chain is normalized before any credential lookup or OpenSea request; allowed: ethereum, base, polygon\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -85,8 +87,18 @@ function parsePrice(raw, flagName) {
   return n;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   let slug = null;
+  let chain = "ethereum";
   let limit = 20;
   let maxPages = 5;
   let cursor = null;
@@ -98,6 +110,9 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") json = true;
+    else if (a === "--chain") {
+      chain = parseChain(requireFlagValue(argv, i++, "--chain"));
+    }
     else if (a === "--limit") {
       limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit");
     } else if (a === "--pages") {
@@ -122,7 +137,7 @@ function parseArgs(argv) {
   if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) {
     usage("--min-price cannot be greater than --max-price");
   }
-  return { slug, limit, maxPages, cursor, minPrice, maxPrice, since, json };
+  return { slug, chain, limit, maxPages, cursor, minPrice, maxPrice, since, json };
 }
 
 async function osGet(path, apiKey) {
@@ -172,7 +187,7 @@ function matchesSaleFilter(sale, { minPrice, maxPrice, afterTs }) {
   return true;
 }
 
-async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, filters = { minPrice: null, maxPrice: null, afterTs: null }) {
+async function fetchSales(slug, chain, limit, maxPages, apiKey, startCursor = null, filters = { minPrice: null, maxPrice: null, afterTs: null }) {
   const sales = [];
   let cursor = startCursor;
   let pages = 0;
@@ -182,7 +197,7 @@ async function fetchSales(slug, limit, maxPages, apiKey, startCursor = null, fil
   const perPage = 50; // OS API max per page is 50; filters may need deeper scans
 
   while (sales.length < limit && pages < maxPages) {
-    const qs = new URLSearchParams({ event_type: "sale", limit: String(perPage) });
+    const qs = new URLSearchParams({ event_type: "sale", limit: String(perPage), chain });
     if (cursor) qs.set("next", cursor);
     const data = await osGet(
       `/events/collection/${encodeURIComponent(slug)}?${qs}`,
@@ -246,17 +261,17 @@ async function resolveCollectionName(slug, apiKey) {
 }
 
 async function run() {
-  const { slug, limit, maxPages, cursor, minPrice, maxPrice, since, json } = parseArgs(process.argv.slice(2));
+  const { slug, chain, limit, maxPages, cursor, minPrice, maxPrice, since, json } = parseArgs(process.argv.slice(2));
 
   const apiKey = loadKey();
 
   if (!json) {
-    process.stdout.write(`recent-sales  •  ${slug}  •  fetching…\n`);
+    process.stdout.write(`recent-sales  •  ${slug}  •  ${chain}  •  fetching…\n`);
   }
 
   const [name, page] = await Promise.all([
     resolveCollectionName(slug, apiKey),
-    fetchSales(slug, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
+    fetchSales(slug, chain, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
   ]);
   const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit, stoppedBySince } = page;
 
@@ -265,7 +280,8 @@ async function run() {
       process.stdout.write(JSON.stringify({
         collection: slug,
         name,
-        filters: { limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
+        chain,
+        filters: { chain, limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
         salesFetched: 0,
         salesScanned,
         pagesScanned,
@@ -301,7 +317,8 @@ async function run() {
         {
           collection: slug,
           name,
-          filters: { limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
+          chain,
+          filters: { chain, limit, pages: maxPages, cursor, minPrice, maxPrice, since: since?.label ?? null, afterTs: since?.afterTs ?? null },
           salesFetched: sales.length,
           salesScanned,
           pagesScanned,
@@ -332,7 +349,7 @@ async function run() {
   }
 
   const SEP = "─".repeat(74);
-  process.stdout.write(`\nrecent-sales  •  ${name} (${slug})\n`);
+  process.stdout.write(`\nrecent-sales  •  ${name} (${slug})  •  ${chain}\n`);
   process.stdout.write(`${SEP}\n`);
   if (minPrice !== null || maxPrice !== null || since !== null) {
     const lowBound = minPrice === null ? "0" : fmt(minPrice, 4);
