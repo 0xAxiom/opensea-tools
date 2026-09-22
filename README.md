@@ -301,7 +301,7 @@ not discrete enumerations.
 
 JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`). JSON now includes `rarityPercent`, `rarityBand` (`top_1`, `top_5`, `top_10`, `top_25`, or `common`), and `rarestTraits` so agents can branch on rarity strength without recomputing rank/supply or slicing the full trait table.
 
-`rarity-rank` input is fail-closed before any OpenSea request: unknown flags are rejected, `--chain` must have an explicit non-flag value, extra positionals are rejected, and blank slug/token/chain values are refused.
+`rarity-rank` input is fail-closed before any OpenSea request: unknown flags are rejected, `--chain` must have an explicit non-flag value, supported chains are restricted to `ethereum`, `base`, or `polygon`, extra positionals are rejected, and blank slug/token/chain values are refused. Collection contract resolution is chain-exact; a requested Base/Polygon token will not silently fall back to an Ethereum contract.
 
 ```
 $ node tools/rarity-rank.mjs pudgypenguins 8348 --json

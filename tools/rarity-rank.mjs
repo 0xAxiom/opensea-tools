@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 function loadKey() {
   try {
@@ -50,6 +51,7 @@ function usage(msg) {
 function readFlagValue(argv, index, flag) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flag} requires a value`);
+  if (String(value).trim() === "") usage(`${flag} requires a non-empty value`);
   return value;
 }
 
@@ -77,6 +79,9 @@ function parseArgs(argv) {
   if (args.slug === "") usage("<slug> cannot be empty");
   if (args.tokenId === "") usage("<tokenId> cannot be empty");
   if (args.chain === "") usage("--chain cannot be empty");
+  if (!SUPPORTED_CHAINS.has(args.chain)) {
+    usage(`unsupported chain "${args.chain}" (supported: ${[...SUPPORTED_CHAINS].join(", ")})`);
+  }
   return args;
 }
 
@@ -112,9 +117,7 @@ function rarityBand(percent) {
 async function fetchRarityRank(slug, tokenId, chain, apiKey) {
   // Step 1: get collection to find contract address + total supply
   const colData = await osGet(`/collections/${slug}`, apiKey);
-  const contract =
-    colData.contracts?.find((c) => c.chain === chain)?.address ??
-    colData.contracts?.[0]?.address;
+  const contract = colData.contracts?.find((c) => c.chain === chain)?.address;
   if (!contract) throw new Error(`No contract found for collection "${slug}" on chain "${chain}"`);
 
   const totalSupply = colData.total_supply ?? null;
