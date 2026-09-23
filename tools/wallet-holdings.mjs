@@ -19,6 +19,7 @@ import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
 const ETH_USD = 2_400; // rough fallback; used only for display totals
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 function loadKey() {
   try {
@@ -63,9 +64,19 @@ function parseWallet(raw) {
   return value;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw}; expected ethereum, base, or polygon`);
+  }
+  return value;
+}
+
 function readFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -80,8 +91,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "-h" || a === "--help") usage();
-    else if (a === "--chain") chain = readFlagValue(argv, i++, "--chain");
-    else if (a === "--cursor") cursor = readFlagValue(argv, i++, "--cursor");
+    else if (a === "--chain") chain = parseChain(readFlagValue(argv, i++, "--chain"));
+    else if (a === "--cursor") cursor = readFlagValue(argv, i++, "--cursor").trim();
     else if (a === "--limit") limit = parsePositiveInt(readFlagValue(argv, i++, "--limit"), "--limit");
     else if (a === "--max-pages") maxPages = parsePositiveInt(readFlagValue(argv, i++, "--max-pages"), "--max-pages", 50);
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
