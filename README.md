@@ -201,7 +201,7 @@ JSON for agents: `--json`. Pagination cap: `--max-pages N` (default 30). JSON in
 $ node tools/sweep-quote.mjs pudgypenguins 100 --max-pages 5 --json
 $ node tools/sweep-quote.mjs pudgypenguins 100 --cursor "$NEXT_CURSOR" --json
 ```
-`sweep-quote` input is fail-closed before any OpenSea request: budget must be a full-string positive ETH amount, `--max-pages` must be a full-string positive integer, flags requiring values cannot consume another flag, unknown flags and extra positionals are rejected, and unsupported chains are refused.
+`sweep-quote` input is fail-closed before any OpenSea request: budget must be a full-string positive ETH amount, `--max-pages` must be a full-string positive integer, flags requiring values cannot consume another flag or blank string, `--cursor` must be non-blank, unknown flags and extra positionals are rejected, and unsupported chains are refused after trim/lowercase normalization.
 Listings are fetched from the selected OpenSea chain and priced in that chain's native ETH/WETH; non-ETH/WETH currencies are skipped to keep totals honest.
 
 ### trait-floor

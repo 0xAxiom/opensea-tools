@@ -65,6 +65,7 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
@@ -84,6 +85,21 @@ function parsePositiveEth(raw, fieldName) {
   return n;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!WETH_BY_CHAIN[value]) {
+    usage(`unknown chain "${raw}"`);
+  }
+  return value;
+}
+
+function parseCursor(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) usage("--cursor requires a non-empty value");
+  return value;
+}
+
 function parseArgs(argv) {
   const positional = [];
   const flags = { json: false, maxPages: 30, cursor: null, chain: "ethereum" };
@@ -91,8 +107,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") flags.json = true;
     else if (a === "--max-pages") flags.maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--max-pages"), "--max-pages");
-    else if (a === "--cursor") flags.cursor = requireFlagValue(argv, i++, "--cursor");
-    else if (a === "--chain") flags.chain = requireFlagValue(argv, i++, "--chain").toLowerCase();
+    else if (a === "--cursor") flags.cursor = parseCursor(requireFlagValue(argv, i++, "--cursor"));
+    else if (a === "--chain") flags.chain = parseChain(requireFlagValue(argv, i++, "--chain"));
     else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else positional.push(a);
@@ -277,9 +293,6 @@ function renderHuman(slug, budgetEth, r, chain) {
 async function main() {
   const { positional, flags, budgetEth } = parseArgs(process.argv.slice(2));
   const slug = positional[0].trim();
-  if (flags.chain && !WETH_BY_CHAIN[flags.chain]) {
-    usage(`unknown chain "${flags.chain}"`);
-  }
 
   const apiKey = loadKey();
   const result = await quoteSweep(
@@ -298,7 +311,7 @@ async function main() {
           slug,
           chain: flags.chain,
           budgetEth,
-          filters: { maxPages: flags.maxPages, cursor: flags.cursor },
+          filters: { maxPages: flags.maxPages, cursor: flags.cursor, chain: flags.chain },
           ...result,
         },
         null,
