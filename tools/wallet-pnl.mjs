@@ -79,12 +79,20 @@ function parseWallet(raw) {
 function readFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
 function parseChain(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
   if (!SUPPORTED_CHAINS.has(value)) usage(`unsupported chain: ${raw}`);
+  return value;
+}
+
+function parseCursor(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) usage("--cursor requires a non-empty token");
   return value;
 }
 
@@ -103,7 +111,7 @@ function parseArgs(argv) {
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain") args.chain = parseChain(readFlagValue(argv, i++, "--chain"));
-    else if (a === "--cursor") args.cursor = readFlagValue(argv, i++, "--cursor");
+    else if (a === "--cursor") args.cursor = parseCursor(readFlagValue(argv, i++, "--cursor"));
     else if (a === "--limit") args.limit = parsePositiveInt(readFlagValue(argv, i++, "--limit"), "--limit", 500);
     else if (a === "--top") args.top = parsePositiveInt(readFlagValue(argv, i++, "--top"), "--top", 100);
     else if (a === "--by-collection") args.byCollection = true;
@@ -112,7 +120,6 @@ function parseArgs(argv) {
     else usage(`unexpected argument: ${a}`);
   }
   if (!args.address) usage("address required");
-  if (args.cursor === "") usage("--cursor requires a token");
   return args;
 }
 
@@ -374,7 +381,7 @@ async function main() {
           pagesScanned,
           nextCursor,
           stoppedByLimit,
-          filters: { limit: args.limit, cursor: args.cursor },
+          filters: { chain: args.chain, limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
           realized: [],
           open: [],
         }),
@@ -439,7 +446,7 @@ async function main() {
       pagesScanned,
       nextCursor,
       stoppedByLimit,
-      filters: { limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
+      filters: { chain: args.chain, limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
       realized: {
         count: realizedWithBasis.length,
         noCostBasisCount: realized.filter((r) => r.pnl == null).length,

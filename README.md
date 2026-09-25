@@ -390,11 +390,11 @@ note: capped at --limit 100 events; increase for fuller history
 
 Flags: `--chain <name>` (default ethereum), `--limit N` (default 100, max 500), `--top N` (wins/losses shown, default 5, max 100), `--by-collection` (per-collection P&L breakdown), `--cursor TOKEN`, `--json`.
 
-Wallet input is fail-closed: the address must be a 20-byte EVM address, `--chain` must be one of `ethereum`, `base`, or `polygon`, `--limit`/`--top` must be positive integers, flags requiring values cannot consume another flag, and unknown flags or extra positional arguments exit before any OpenSea request. `--by-collection` adds a table showing realized P&L, unrealized P&L, net, and open/closed count per collection — useful for spotting which collections drive gains or losses across a mixed portfolio.
+Wallet input is fail-closed: the address must be a 20-byte EVM address, `--chain` is trimmed/lowercased and must be one of `ethereum`, `base`, or `polygon`, `--limit`/`--top` must be positive integers, flags requiring values cannot consume another flag or blank/whitespace-only value, `--cursor` must be a non-empty token, and unknown flags or extra positional arguments exit before any OpenSea request. `--by-collection` adds a table showing realized P&L, unrealized P&L, net, and open/closed count per collection — useful for spotting which collections drive gains or losses across a mixed portfolio.
 
 Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
 
-JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, realized/unrealized/net ROI percentages (`realized.roiPct`, `unrealized.roiPct`, `totalNetRoiPct`), plus per-position `roiPct` in `topWins` / `topLosses` so agents can rank capital efficiency without scraping or recomputing the human table. Resume older sale-event pages without recomputing page 1:
+JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.chain`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, realized/unrealized/net ROI percentages (`realized.roiPct`, `unrealized.roiPct`, `totalNetRoiPct`), plus per-position `roiPct` in `topWins` / `topLosses` so agents can rank capital efficiency without scraping or recomputing the human table. Resume older sale-event pages without recomputing page 1:
 ```
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --by-collection --json
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --cursor "$NEXT_CURSOR" --by-collection --json
