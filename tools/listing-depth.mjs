@@ -23,10 +23,8 @@ const WETH_BY_CHAIN = {
   ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
   base: "0x4200000000000000000000000000000000000006",
   polygon: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
-  arbitrum: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
-  optimism: "0x4200000000000000000000000000000000000006",
-  avalanche: "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
 };
+const SUPPORTED_CHAINS = new Set(Object.keys(WETH_BY_CHAIN));
 const SEAPORT_ERC721 = 2;
 const SEAPORT_NATIVE = 0;
 const SEAPORT_ERC20 = 1;
@@ -83,6 +81,15 @@ function parsePositiveEth(raw, flagName) {
   return n;
 }
 
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
+  }
+  return value;
+}
+
 function parseArgs(argv) {
   let slug = null;
   let bands = 10;
@@ -103,14 +110,13 @@ function parseArgs(argv) {
     } else if (a === "--max-eth") {
       maxEth = parsePositiveEth(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
     } else if (a === "--chain") {
-      chain = requireFlagValue(argv, i++, "--chain").trim().toLowerCase();
+      chain = parseChain(requireFlagValue(argv, i++, "--chain"));
     } else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (slug === null) slug = String(a).trim();
     else usage(`unexpected argument: ${a}`);
   }
   if (!slug) usage("need non-empty <slug>");
-  if (!WETH_BY_CHAIN[chain]) usage(`unknown chain "${chain}"`);
   return { slug, bands, maxPages, cursor, maxEth, chain, json };
 }
 
