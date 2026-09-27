@@ -142,7 +142,12 @@ async function fetchHolders(contractAddress, chain, maxPages) {
     nextParams = Object.entries(np).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   }
 
-  return { holders, pagesScanned };
+  return {
+    holders,
+    pagesScanned,
+    nextPageParams: nextParams,
+    stoppedByPageLimit: Boolean(nextParams),
+  };
 }
 
 function fmt(n, dec = 2) {
@@ -200,18 +205,34 @@ async function run() {
   const overlapPct = minHolders > 0 ? Math.round((overlapCount / minHolders) * 10000) / 100 : 0;
   const jaccardIndex = unionSize > 0 ? Math.round((overlapCount / unionSize) * 10000) / 10000 : 0;
 
-  const capped = aResult.pagesScanned >= maxPages || bResult.pagesScanned >= maxPages;
+  const capped = aResult.stoppedByPageLimit || bResult.stoppedByPageLimit;
   const note = capped
     ? `Holder sets may be incomplete — hit maxPages (${maxPages}) limit. Use --max-pages to increase.`
     : null;
 
   if (json) {
     const out = {
-      collectionA: { slug: slugA, name: infoA.name, chain: infoA.chain, holdersScanned: holdersA },
-      collectionB: { slug: slugB, name: infoB.name, chain: infoB.chain, holdersScanned: holdersB },
+      filters: { maxPages },
+      collectionA: {
+        slug: slugA,
+        name: infoA.name,
+        chain: infoA.chain,
+        holdersScanned: holdersA,
+        holderPagesScanned: aResult.pagesScanned,
+        stoppedByPageLimit: aResult.stoppedByPageLimit,
+      },
+      collectionB: {
+        slug: slugB,
+        name: infoB.name,
+        chain: infoB.chain,
+        holdersScanned: holdersB,
+        holderPagesScanned: bResult.pagesScanned,
+        stoppedByPageLimit: bResult.stoppedByPageLimit,
+      },
       overlapCount,
       overlapPct,
       jaccardIndex,
+      stoppedByPageLimit: capped,
       topOverlapWallets: overlapWallets.slice(0, 25).map(w => ({
         address: w.address,
         holdingsInA: w.countA,
