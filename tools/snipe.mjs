@@ -277,6 +277,25 @@ async function main() {
     .filter((e) => e.steal_score != null)
     .sort((a, b) => (b.steal_score ?? -1) - (a.steal_score ?? -1));
 
+  const resumeCommand = nextCursor
+    ? [
+        "node",
+        "tools/snipe.mjs",
+        args.slug,
+        "--chain",
+        args.chain,
+        "--limit",
+        String(args.limit),
+        "--cursor",
+        nextCursor,
+        ...(args.minRank != null ? ["--min-rank", String(args.minRank)] : []),
+        ...(args.pct != null ? ["--pct", String(args.pct)] : []),
+        ...(args.maxPremium != null ? ["--max-premium", String(args.maxPremium)] : []),
+        ...(args.maxPrice != null ? ["--max-price", String(args.maxPrice)] : []),
+        "--json",
+      ].join(" ")
+    : null;
+
   if (args.json) {
     process.stdout.write(
       JSON.stringify(
@@ -285,10 +304,11 @@ async function main() {
           chain: args.chain,
           floor,
           totalSupply,
-          filters: { limit: args.limit, minRank: args.minRank, pct: args.pct, effectiveMinRank: minRank, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
+          filters: { chain: args.chain, limit: args.limit, minRank: args.minRank, pct: args.pct, effectiveMinRank: minRank, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
           filterCounts,
           listingsSeen,
           nextCursor,
+          resumeCommand,
           steal_score_note: "0-100-ish heuristic: rarity percentile weighted up, floor premium penalized, discounts rewarded",
           top_steals: rankedSteals.slice(0, 5),
           results: priceFiltered,
@@ -374,10 +394,8 @@ async function main() {
     }
   }
 
-  if (nextCursor) {
-    const premiumFlag = args.maxPremium != null ? ` --max-premium ${args.maxPremium}` : "";
-    const maxPriceFlag = args.maxPrice != null ? ` --max-price ${args.maxPrice}` : "";
-    console.log(`resume: next listing page available in JSON as nextCursor (use --cursor${premiumFlag}${maxPriceFlag})`);
+  if (resumeCommand) {
+    console.log(`resume: ${resumeCommand}`);
   }
 
   console.log();
