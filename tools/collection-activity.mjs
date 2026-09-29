@@ -350,6 +350,37 @@ function sortEvents(events, direction) {
   });
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const cmd = [
+    "node",
+    "tools/collection-activity.mjs",
+    args.slug,
+    "--chain",
+    args.chain,
+    "--limit",
+    String(args.limit),
+    "--pages",
+    String(args.pages),
+    "--cursor",
+    nextCursor,
+    "--sort",
+    args.sort,
+    ...(args.types ? ["--type", args.types.join(",")] : []),
+    ...(args.minEth != null ? ["--min-eth", String(args.minEth)] : []),
+    ...(args.maxEth != null ? ["--max-eth", String(args.maxEth)] : []),
+    ...(args.since?.label ? ["--since", args.since.label] : []),
+    ...(args.wallet ? ["--wallet", args.wallet] : []),
+    "--json",
+  ];
+  return cmd.map(shellQuote).join(" ");
+}
+
 // -- formatting ---------------------------------------------------------------
 
 function timeAgo(unixTs) {
@@ -415,6 +446,7 @@ async function main() {
   ]);
   const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor } = activity;
   const events = sortEvents(activity.events, args.sort);
+  const resumeCommand = buildResumeCommand(args, nextCursor);
 
   // -- JSON output -------------------------------------------------------------
   if (args.json) {
@@ -433,6 +465,7 @@ async function main() {
       JSON.stringify({
         slug: args.slug,
         collection: colName,
+        chain: args.chain,
         filters: {
           types: args.types,
           chain: args.chain,
@@ -451,6 +484,7 @@ async function main() {
         stoppedByPageLimit,
         stoppedBySince,
         nextCursor,
+        resumeCommand,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
         events,
@@ -502,6 +536,10 @@ async function main() {
   }
 
   console.log(SEP);
+  if (resumeCommand) {
+    console.log(`resume: ${resumeCommand}`);
+    console.log(SEP);
+  }
   console.log();
 }
 
