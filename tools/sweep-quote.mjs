@@ -25,11 +25,8 @@ const WETH_BY_CHAIN = {
   ethereum: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
   base: "0x4200000000000000000000000000000000000006",
   polygon: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
-  arbitrum: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
-  optimism: "0x4200000000000000000000000000000000000006",
-  avalanche: "0x49d5c2bdffac6ce2bfdb6640f4f80f226bc10bab",
-  matic: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619",
 };
+const SUPPORTED_CHAINS = new Set(Object.keys(WETH_BY_CHAIN));
 const SEAPORT_ERC721 = 2;
 const SEAPORT_NATIVE = 0;
 const SEAPORT_ERC20 = 1;
@@ -57,7 +54,7 @@ function usage(msg) {
       `       sweep-quote pudgypenguins 50 --json\n` +
       `       sweep-quote pudgypenguins 50 --cursor <nextCursor> --json\n` +
       `       sweep-quote some-base-collection 1.0 --chain base\n` +
-      `\nchains: ${Object.keys(WETH_BY_CHAIN).join(", ")} (default: ethereum)\n`,
+      `\nchains: ${[...SUPPORTED_CHAINS].join(", ")} (default: ethereum)\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -88,8 +85,8 @@ function parsePositiveEth(raw, fieldName) {
 function parseChain(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
   if (!value) usage("--chain requires a non-empty value");
-  if (!WETH_BY_CHAIN[value]) {
-    usage(`unknown chain "${raw}"`);
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
   }
   return value;
 }
@@ -255,7 +252,30 @@ async function quoteSweep(slug, budgetEth, apiKey, maxPages, chain, startCursor 
   };
 }
 
-function renderHuman(slug, budgetEth, r, chain) {
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:=@+-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(slug, budgetEth, flags, nextCursor) {
+  if (!nextCursor) return null;
+  const parts = [
+    "node",
+    "tools/sweep-quote.mjs",
+    shellQuote(slug),
+    shellQuote(budgetEth),
+    "--chain",
+    shellQuote(flags.chain),
+    "--max-pages",
+    String(flags.maxPages),
+    "--cursor",
+    shellQuote(nextCursor),
+  ];
+  if (flags.json) parts.push("--json");
+  return parts.join(" ");
+}
+
+function renderHuman(slug, budgetEth, r, chain, resumeCommand) {
   const lines = [
     `opensea-sweep-quote  •  collection: ${slug}  •  chain: ${chain}  •  budget: ${budgetEth} ETH`,
     `─────────────────────────────────────────────────────`,
@@ -277,8 +297,8 @@ function renderHuman(slug, budgetEth, r, chain) {
         : `next NFT:   ${r.nextListingEth.toFixed(4)} ETH (fits remaining budget)`,
     );
   }
-  if (r.nextCursor) {
-    lines.push(`resume:     next page available in JSON as nextCursor (use --cursor)`);
+  if (resumeCommand) {
+    lines.push(`resume:     ${resumeCommand}`);
   } else if (r.stoppedByBudgetHeuristic) {
     lines.push(`scan stop:  deeper listings are unlikely to fit this budget`);
   }
@@ -304,6 +324,8 @@ async function main() {
     flags.cursor,
   );
 
+  const resumeCommand = buildResumeCommand(slug, budgetEth, flags, result.nextCursor);
+
   if (flags.json) {
     process.stdout.write(
       JSON.stringify(
@@ -313,13 +335,14 @@ async function main() {
           budgetEth,
           filters: { maxPages: flags.maxPages, cursor: flags.cursor, chain: flags.chain },
           ...result,
+          resumeCommand,
         },
         null,
         2,
       ) + "\n",
     );
   } else {
-    process.stdout.write(renderHuman(slug, budgetEth, result, flags.chain) + "\n");
+    process.stdout.write(renderHuman(slug, budgetEth, result, flags.chain, resumeCommand) + "\n");
   }
 }
 
