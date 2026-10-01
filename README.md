@@ -62,7 +62,7 @@ Use bid bands when an agent only cares about actionable liquidity inside a targe
 $ node tools/best-bids.mjs normies --min-bid 0.3 --max-bid 0.8 --json
 ```
 
-JSON for agents includes `nextCursor`, `filters.cursor`/`filters.minBid`/`filters.maxBid`, `floor_bid_gap_eth` / `floor_bid_gap_pct`, `bid_depth_bands` (`lo_eth`, `hi_eth`, `count`), and filter accounting (`offers_seen`, `offers_priced_eth`, `filtered_out_below_min_bid`, `filtered_out_above_max_bid`) so an agent can branch on concentrated sell-side liquidity, the exact bid-vs-floor gap, and whether a requested bid band was sparse instead of scraping the human chart. Resume deeper offer pages without repeating page 1:
+JSON for agents includes `nextCursor`, `resumeCommand`, `filters.cursor`/`filters.minBid`/`filters.maxBid`, `floor_bid_gap_eth` / `floor_bid_gap_pct`, `bid_depth_bands` (`lo_eth`, `hi_eth`, `count`), and filter accounting (`offers_seen`, `offers_priced_eth`, `filtered_out_below_min_bid`, `filtered_out_above_max_bid`) so an agent can branch on concentrated sell-side liquidity, the exact bid-vs-floor gap, and whether a requested bid band was sparse instead of scraping the human chart. Resume deeper offer pages without repeating page 1:
 ```
 $ node tools/best-bids.mjs pudgypenguins --limit 50 --json
 $ node tools/best-bids.mjs pudgypenguins --limit 50 --cursor "$NEXT_CURSOR" --json

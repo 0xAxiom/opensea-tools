@@ -164,6 +164,27 @@ function depthBuckets(prices, buckets = 5) {
   return bands.filter((b) => b.count > 0);
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:=@+-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(slug, { limit, cursor, json, minBid, maxBid }, nextCursor) {
+  if (!nextCursor) return null;
+  const parts = [
+    "node",
+    "tools/best-bids.mjs",
+    shellQuote(slug),
+    "--limit",
+    String(limit),
+  ];
+  if (minBid != null) parts.push("--min-bid", String(minBid));
+  if (maxBid != null) parts.push("--max-bid", String(maxBid));
+  parts.push("--cursor", shellQuote(nextCursor));
+  if (json) parts.push("--json");
+  return parts.join(" ");
+}
+
 async function run() {
   const { slug, limit, cursor, json, minBid, maxBid } = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
@@ -177,6 +198,8 @@ async function run() {
 
   const offers = offersData.offers ?? [];
   const nextCursor = offersData.next ?? null;
+  const flags = { limit, cursor, json, minBid, maxBid };
+  const resumeCommand = buildResumeCommand(slug, flags, nextCursor);
   if (offers.length === 0) {
     if (json) {
       process.stdout.write(
@@ -185,6 +208,7 @@ async function run() {
           bids: [],
           floor_eth: null,
           nextCursor,
+          resumeCommand,
           filters: { limit, minBid, maxBid, cursor },
         }) + "\n",
       );
@@ -264,6 +288,7 @@ async function run() {
             count: band.count,
           })),
           nextCursor,
+          resumeCommand,
           filters: { limit, minBid, maxBid, cursor },
           bids: bids.slice(0, limit),
         },
@@ -327,9 +352,7 @@ async function run() {
   }
   if (nextCursor) {
     process.stdout.write(line + "\n");
-    const minPart = minBid != null ? ` --min-bid ${minBid}` : "";
-    const maxPart = maxBid != null ? ` --max-bid ${maxBid}` : "";
-    process.stdout.write(`resume: best-bids ${slug} --limit ${limit}${minPart}${maxPart} --cursor "${nextCursor}"\n`);
+    process.stdout.write(`resume: ${resumeCommand}\n`);
   }
   process.stdout.write(line + "\n");
 }
