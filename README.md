@@ -112,7 +112,7 @@ Flags: `--chain ethereum|base|polygon` (default `ethereum`), `--limit N` (defaul
 
 `recent-sales` input is fail-closed before any OpenSea request: `--chain` is trimmed, lowercased, and restricted to `ethereum`, `base`, or `polygon`; `--limit` and `--pages` must be full-string positive integers, price filters must be full-string non-negative ETH amounts, missing flag values cannot consume another flag, unknown flags are rejected, extra positionals are rejected, and `--min-price` cannot exceed `--max-price`.
 
-ETH and WETH sales are treated identically in stats (same economic value, different routing). Price filters exclude non-ETH/WETH sales so budget bands stay honest. `--since` stops the scan once older sales are reached and echoes both the requested window and cutoff timestamp in JSON. JSON includes top-level `chain`, `filters.chain`, `salesScanned`, `pagesScanned`, `stoppedByPageLimit`, `stoppedBySince`, and `nextCursor` so sparse or deep history scans can tell page caps from intentional age-window stops and resume without repeating earlier pages.
+ETH and WETH sales are treated identically in stats (same economic value, different routing). Price filters exclude non-ETH/WETH sales so budget bands stay honest. `--since` stops the scan once older sales are reached and echoes both the requested window and cutoff timestamp in JSON. JSON includes top-level `chain`, `filters.chain`, `salesScanned`, `pagesScanned`, `stoppedByPageLimit`, `stoppedBySince`, `nextCursor`, and a shell-quoted `resumeCommand` that preserves chain, limit, page cap, price filters, since-window, cursor, and JSON mode so sparse or deep history scans can tell page caps from intentional age-window stops and resume without repeating earlier pages.
 
 JSON for agents:
 ```

@@ -96,6 +96,33 @@ function parseChain(raw) {
   return value;
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const cmd = [
+    "node",
+    "tools/recent-sales.mjs",
+    args.slug,
+    "--chain",
+    args.chain,
+    "--limit",
+    String(args.limit),
+    "--pages",
+    String(args.maxPages),
+    "--cursor",
+    nextCursor,
+    ...(args.minPrice !== null ? ["--min-price", String(args.minPrice)] : []),
+    ...(args.maxPrice !== null ? ["--max-price", String(args.maxPrice)] : []),
+    ...(args.since?.label ? ["--since", args.since.label] : []),
+    "--json",
+  ];
+  return cmd.map(shellQuote).join(" ");
+}
+
 function parseArgs(argv) {
   let slug = null;
   let chain = "ethereum";
@@ -261,7 +288,8 @@ async function resolveCollectionName(slug, apiKey) {
 }
 
 async function run() {
-  const { slug, chain, limit, maxPages, cursor, minPrice, maxPrice, since, json } = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
+  const { slug, chain, limit, maxPages, cursor, minPrice, maxPrice, since, json } = args;
 
   const apiKey = loadKey();
 
@@ -274,6 +302,7 @@ async function run() {
     fetchSales(slug, chain, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
   ]);
   const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit, stoppedBySince } = page;
+  const resumeCommand = buildResumeCommand(args, nextCursor);
 
   if (sales.length === 0) {
     if (json) {
@@ -286,6 +315,7 @@ async function run() {
         salesScanned,
         pagesScanned,
         nextCursor,
+        resumeCommand,
         stoppedByPageLimit,
         stoppedBySince,
         sales: [],
@@ -323,6 +353,7 @@ async function run() {
           salesScanned,
           pagesScanned,
           nextCursor,
+          resumeCommand,
           stoppedByPageLimit,
           stoppedBySince,
           ethStats:
@@ -372,7 +403,7 @@ async function run() {
     process.stdout.write(`${SEP}\n`);
   }
   if (nextCursor) {
-    process.stdout.write(`resume: next page available in JSON as nextCursor (use --cursor)\n`);
+    process.stdout.write(`resume: ${resumeCommand}\n`);
     process.stdout.write(`${SEP}\n`);
   }
 
