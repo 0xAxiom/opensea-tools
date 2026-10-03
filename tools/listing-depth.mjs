@@ -262,18 +262,37 @@ function floorDepthReceipt(prices, bands) {
   };
 }
 
+function shellQuote(value) {
+  const s = String(value ?? "");
+  if (/^[A-Za-z0-9_./:=@+-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, `'"'"'`)}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const parts = ["node", "tools/listing-depth.mjs", args.slug];
+  if (args.chain !== "ethereum") parts.push("--chain", args.chain);
+  if (args.bands !== 10) parts.push("--bands", String(args.bands));
+  if (args.maxPages !== 20) parts.push("--pages", String(args.maxPages));
+  if (args.maxEth !== null) parts.push("--max-eth", String(args.maxEth));
+  parts.push("--cursor", nextCursor);
+  if (args.json) parts.push("--json");
+  return parts.map(shellQuote).join(" ");
+}
+
 function bar(count, max, width = 20) {
   if (max === 0 || count === 0) return "░".repeat(width);
   const filled = Math.round((count / max) * width);
   return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
-function renderHuman(slug, chain, result, numBands) {
+function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
   const { prices, pagesScanned, uniqueTokens, nextCursor, listingsScanned, maxEth, filteredOutAboveMaxEth } = result;
   if (prices.length === 0) {
-    return maxEth === null
+    const base = maxEth === null
       ? `listing-depth  •  ${slug}  •  no active listings found`
       : `listing-depth  •  ${slug}  •  no active listings at or below ${maxEth} ETH (${listingsScanned} scanned)`;
+    return resumeCommand ? `${base}\nresume: ${resumeCommand}` : base;
   }
 
   const floor = prices[0];
@@ -294,6 +313,7 @@ function renderHuman(slug, chain, result, numBands) {
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
     `floor band: ${floorBandCount} listings (${floorBandPct.toFixed(0)}% of shown book)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
+    resumeCommand ? `resume: ${resumeCommand}` : null,
     firstGapEth
       ? `first gap: ≥${f(firstGapEth)} ETH  (+${((firstGapEth / floor - 1) * 100).toFixed(0)}% above floor)`
       : `no gaps in top ${numBands} price bands`,
@@ -321,11 +341,13 @@ function renderHuman(slug, chain, result, numBands) {
 }
 
 async function main() {
-  const { slug, bands, maxPages, cursor, maxEth, chain, json } = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
+  const { slug, bands, maxPages, cursor, maxEth, chain, json } = args;
   const weth = WETH_BY_CHAIN[chain];
   const apiKey = loadKey();
 
   const result = await fetchDepth(slug, chain, apiKey, weth, maxPages, cursor, maxEth);
+  const resumeCommand = buildResumeCommand(args, result.nextCursor);
 
   if (json) {
     const bandData = buildBands(result.prices, bands, maxEth);
@@ -351,6 +373,7 @@ async function main() {
             : parseFloat(gap.firstGapPctAboveFloor.toFixed(2)),
           pagesScanned: result.pagesScanned,
           nextCursor: result.nextCursor,
+          resumeCommand,
           stoppedByPageLimit: result.stoppedByPageLimit,
           bands: bandData.map((b) => ({
             loEth: parseFloat(b.lo.toFixed(6)),
@@ -363,7 +386,7 @@ async function main() {
       ) + "\n",
     );
   } else {
-    process.stdout.write(renderHuman(slug, chain, result, bands) + "\n");
+    process.stdout.write(renderHuman(slug, chain, result, bands, resumeCommand) + "\n");
   }
 }
 

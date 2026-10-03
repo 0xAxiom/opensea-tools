@@ -343,7 +343,7 @@ Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--cursor TOK
 
 `listing-depth` input is fail-closed before any OpenSea request: unknown flags are rejected, flags that need values cannot consume another flag, integer flags require full-string positive integers, flag values and slugs must be non-blank, `--max-eth` requires a full-string positive ETH amount, and `--chain` is trimmed, lowercased, and restricted to `ethereum`, `base`, or `polygon`.
 
-Use `--max-eth` when an agent only cares about listings inside a target buy ceiling; JSON echoes `filters.maxEth`, `filters.chain`, `listingsScanned`, `filteredOutAboveMaxEth`, `floorBandCount`, `floorBandPct`, `firstGapEth`, and `firstGapPctAboveFloor` so the cutoff, selected OpenSea chain, immediate floor-wall density, and first thin-air wall are auditable.
+Use `--max-eth` when an agent only cares about listings inside a target buy ceiling; JSON echoes `filters.maxEth`, `filters.chain`, `listingsScanned`, `filteredOutAboveMaxEth`, `floorBandCount`, `floorBandPct`, `firstGapEth`, `firstGapPctAboveFloor`, `nextCursor`, and `resumeCommand` so the cutoff, selected OpenSea chain, immediate floor-wall density, first thin-air wall, and exact paginated continuation command are auditable.
 
 JSON for agents (per-band loEth/hiEth/count array) includes `nextCursor`; resume deeper listing-book scans without repeating earlier pages:
 ```
