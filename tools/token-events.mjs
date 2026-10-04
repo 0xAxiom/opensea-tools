@@ -108,6 +108,34 @@ function parseSinceWindow(raw) {
   };
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const cmd = [
+    "node",
+    "tools/token-events.mjs",
+    args.slug,
+    args.tokenId,
+    "--chain",
+    args.chain,
+    "--limit",
+    String(args.limit),
+    "--cursor",
+    nextCursor,
+    ...(args.type ? ["--type", args.type] : []),
+    ...(args.minEth != null ? ["--min-eth", String(args.minEth)] : []),
+    ...(args.maxEth != null ? ["--max-eth", String(args.maxEth)] : []),
+    ...(args.wallet ? ["--wallet", args.wallet] : []),
+    ...(args.since?.label ? ["--since", args.since.label] : []),
+    "--json",
+  ];
+  return cmd.map(shellQuote).join(" ");
+}
+
 function parseArgs(argv) {
   const args = {
     slug: null,
@@ -213,9 +241,7 @@ function shortAddr(addr) {
 
 async function fetchContractAddress(slug, chain, apiKey) {
   const col = await osGet(`/collections/${slug}`, apiKey);
-  const contract =
-    col.contracts?.find((c) => c.chain === chain)?.address ??
-    col.contracts?.[0]?.address;
+  const contract = col.contracts?.find((c) => c.chain === chain)?.address;
   if (!contract) throw new Error(`No contract found for "${slug}" on chain "${chain}"`);
   return { contract, colName: col.name ?? slug };
 }
@@ -375,7 +401,7 @@ function renderHuman(slug, tokenId, chain, colName, events, summary, pageInfo = 
   }
   lines.push(`events shown:  ${events.length}${pageInfo.pagesFetched ? `  •  pages: ${pageInfo.pagesFetched}` : ""}${pageInfo.rawEventsScanned ? `  •  scanned: ${pageInfo.rawEventsScanned}` : ""}`);
   if (pageInfo.nextCursor) {
-    lines.push(`next page:     available in JSON as nextCursor (resume with --cursor)`);
+    lines.push(`resume:        ${pageInfo.resumeCommand}`);
   }
   lines.push(`─────────────────────────────────────────────────────────────────`);
 
@@ -429,6 +455,7 @@ async function main() {
   });
   const normalized = page.events;
   const summary = buildSummary(normalized);
+  const resumeCommand = buildResumeCommand(args, page.nextCursor);
 
   if (args.json) {
     process.stdout.write(
@@ -453,6 +480,7 @@ async function main() {
           rawEventsScanned: page.rawEventsScanned,
           stoppedBySince: page.stoppedBySince,
           nextCursor: page.nextCursor,
+          resumeCommand,
           summary: {
             totalSales: summary.totalSales,
             totalVolEth: summary.totalVol,
@@ -478,6 +506,7 @@ async function main() {
     );
   } else {
     page.sinceLabel = args.since?.label ?? null;
+    page.resumeCommand = resumeCommand;
     process.stdout.write(
       renderHuman(args.slug, args.tokenId, args.chain, colName, normalized, summary, page) + "\n",
     );
