@@ -262,7 +262,7 @@ boredbobs                        1       1 ETH         1 ETH
 
 Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N` (displayed collections), `--max-pages N` (200 NFTs/page, default 20), `--cursor TOKEN`, `--json`.
 `wallet-holdings` input is fail-closed before any OpenSea request: the address must be a 20-byte EVM address, `--chain` is trimmed/lowercased and restricted to `ethereum`, `base`, or `polygon`, integer flags must be full-string positive integers, flags requiring values cannot consume another flag or blank value, unknown flags are rejected, and extra positionals are rejected.
-Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor. JSON includes `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, and `filters.cursor`; resume capped portfolio scans without repeating earlier NFT pages:
+Collections priced in non-ETH tokens excluded from the ETH total but shown with their native floor. JSON includes `filters.chain`, `filters.cursor`, `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, and an exact shell-quoted `resumeCommand`; the human view prints the same `resume:` line so agents can continue capped portfolio scans without reconstructing command state or repeating earlier NFT pages:
 
 ```
 $ node tools/wallet-holdings.mjs 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 --max-pages 5 --json

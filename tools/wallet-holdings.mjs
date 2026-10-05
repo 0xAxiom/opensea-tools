@@ -158,6 +158,28 @@ function fmtUsd(eth) {
     : `$${usd.toFixed(0)}`;
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  return [
+    "node",
+    "tools/wallet-holdings.mjs",
+    args.address,
+    "--chain",
+    args.chain,
+    "--max-pages",
+    String(args.maxPages),
+    "--cursor",
+    nextCursor,
+    ...(args.limit ? ["--limit", String(args.limit)] : []),
+    "--json",
+  ].map(shellQuote).join(" ");
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const apiKey = loadKey();
@@ -165,6 +187,7 @@ async function main() {
   // 1. Fetch all NFTs
   const scan = await fetchAllNfts(args.address, args.chain, apiKey, args.maxPages, args.cursor);
   const { nfts } = scan;
+  const resumeCommand = buildResumeCommand(args, scan.nextCursor);
   if (nfts.length === 0) {
     if (args.json) {
       process.stdout.write(JSON.stringify({
@@ -172,13 +195,14 @@ async function main() {
         total_nfts: 0, collections: [], estimated_total_eth: null,
         pagesScanned: scan.pagesScanned,
         nextCursor: scan.nextCursor,
+        resumeCommand,
         stoppedByPageLimit: scan.stoppedByPageLimit,
-        filters: { limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
+        filters: { chain: args.chain, limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
       }) + "\n");
     } else {
       process.stdout.write(`wallet-holdings  \u2022  ${args.address}\nNo NFTs found on ${args.chain}.\n`);
-      if (scan.nextCursor) {
-        process.stdout.write(`resume: node tools/wallet-holdings.mjs ${args.address} --chain ${args.chain} --cursor "${scan.nextCursor}"\n`);
+      if (resumeCommand) {
+        process.stdout.write(`resume: ${resumeCommand}\n`);
       }
     }
     return;
@@ -246,8 +270,9 @@ async function main() {
         nfts_without_floor: totalFloorless,
         pagesScanned: scan.pagesScanned,
         nextCursor: scan.nextCursor,
+        resumeCommand,
         stoppedByPageLimit: scan.stoppedByPageLimit,
-        filters: { limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
+        filters: { chain: args.chain, limit: args.limit, maxPages: args.maxPages, cursor: args.cursor },
         collections: displayRows,
       }, null, 2) + "\n",
     );
@@ -294,8 +319,8 @@ async function main() {
     process.stdout.write(`  \u2026 ${rows.length - args.limit} more collections (use --limit to expand)\n`);
   }
 
-  if (scan.nextCursor) {
-    process.stdout.write(`resume: node tools/wallet-holdings.mjs ${args.address} --chain ${args.chain} --cursor "${scan.nextCursor}" --max-pages ${args.maxPages}\n`);
+  if (resumeCommand) {
+    process.stdout.write(`resume: ${resumeCommand}\n`);
   }
 
   process.stdout.write(bar + "\n");
