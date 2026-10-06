@@ -112,12 +112,37 @@ function parseArgs(argv) {
   return args;
 }
 
-function inFloorBand(hit, minFloor, maxFloor) {
-  if (minFloor == null && maxFloor == null) return true;
-  if (hit.floorPrice == null) return false;
-  if (minFloor != null && hit.floorPrice < minFloor) return false;
-  if (maxFloor != null && hit.floorPrice > maxFloor) return false;
-  return true;
+function floorFilterStatus(hit, minFloor, maxFloor) {
+  if (minFloor == null && maxFloor == null) return "included";
+  if (hit.floorPrice == null) return "missing_floor";
+  if (minFloor != null && hit.floorPrice < minFloor) return "below_min_floor";
+  if (maxFloor != null && hit.floorPrice > maxFloor) return "above_max_floor";
+  return "included";
+}
+
+function floorFilterReceipt(hits, minFloor, maxFloor) {
+  const receipt = {
+    preFilterHitCount: hits.length,
+    resultCount: 0,
+    filteredOutBelowMinFloor: 0,
+    filteredOutAboveMaxFloor: 0,
+    filteredOutMissingFloor: 0,
+  };
+  const filtered = [];
+  for (const hit of hits) {
+    const status = floorFilterStatus(hit, minFloor, maxFloor);
+    if (status === "included") {
+      receipt.resultCount += 1;
+      filtered.push(hit);
+    } else if (status === "below_min_floor") {
+      receipt.filteredOutBelowMinFloor += 1;
+    } else if (status === "above_max_floor") {
+      receipt.filteredOutAboveMaxFloor += 1;
+    } else {
+      receipt.filteredOutMissingFloor += 1;
+    }
+  }
+  return { filtered, receipt };
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -263,6 +288,10 @@ function renderHuman(hits, meta = null) {
     lines.push("");
   }
   lines.push(sep);
+  lines.push(`search path: direct ${meta?.directHitCount ?? 0}/${meta?.directCandidates?.length ?? 0} hit(s); scan ${meta?.scanAttempted ? `checked top ${meta.scanLimit}` : "skipped"}; results ${meta?.resultCount ?? hits.length}/${meta?.preFilterHitCount ?? hits.length}`);
+  if (meta && (meta.filteredOutBelowMinFloor || meta.filteredOutAboveMaxFloor || meta.filteredOutMissingFloor)) {
+    lines.push(`filtered out: below min floor ${meta.filteredOutBelowMinFloor}, above max floor ${meta.filteredOutAboveMaxFloor}, missing floor ${meta.filteredOutMissingFloor}`);
+  }
   lines.push(`Use the slug with: collection-stats <slug>  |  sweep-quote <slug>  |  listing-depth <slug>`);
   return lines.join("\n");
 }
@@ -316,7 +345,12 @@ async function main() {
     }
   }
 
-  const filteredHits = hits.filter((h) => inFloorBand(h, args.minFloor, args.maxFloor));
+  const { filtered: filteredHits, receipt: filterReceipt } = floorFilterReceipt(hits, args.minFloor, args.maxFloor);
+  searchMeta.preFilterHitCount = filterReceipt.preFilterHitCount;
+  searchMeta.resultCount = filterReceipt.resultCount;
+  searchMeta.filteredOutBelowMinFloor = filterReceipt.filteredOutBelowMinFloor;
+  searchMeta.filteredOutAboveMaxFloor = filterReceipt.filteredOutAboveMaxFloor;
+  searchMeta.filteredOutMissingFloor = filterReceipt.filteredOutMissingFloor;
 
   if (args.json) {
     console.log(JSON.stringify({

@@ -20,7 +20,7 @@ Built against OpenSea's tool-sdk reference (ERC-8257-flavored manifests) and the
 | [`listing-depth`](tools/listing-depth.mjs) | Full listing order book in price bands — groups live listings into 10% increments above floor, shows density bar chart, cumulative count, and first price-gap. Answers "is the floor thin or deep?" | shipped |
 | [`trending`](tools/trending.mjs) | Top NFT collections by volume with 24h momentum — ranks the top N collections by 1d/7d/30d volume, shows floor price, sales count, and 24h-vs-avg momentum indicator (^^ / ^ / -> / v / vv). Answers "what's hot right now?" | shipped |
 | [`wallet-pnl`](tools/wallet-pnl.mjs) | Realized + unrealized P&L for a wallet — fetches all sale events, separates buys from sells, matches FIFO per token, and computes realized gain/loss. Fetches current floor for open positions to show unrealized P&L. Complements `wallet-holdings`. | shipped |
-| [`collection-search`](tools/collection-search.mjs) | Slug discovery — find OpenSea collection slugs by name keyword. Tries direct slug normalizations first, then scans top-volume collections for matches. JSON echoes direct slug candidates and whether a top-volume scan was attempted so agents can branch on ambiguous/no-hit results. The missing entry point: use this when you don't know the slug yet. | shipped |
+| [`collection-search`](tools/collection-search.mjs) | Slug discovery — find OpenSea collection slugs by name keyword. Tries direct slug normalizations first, then scans top-volume collections for matches. JSON echoes direct slug candidates, scan path, result count, and floor-filter accounting so agents can branch on ambiguous/no-hit or over-filtered results. The missing entry point: use this when you don't know the slug yet. | shipped |
 | [`snipe`](tools/snipe.mjs) | Rarity-enriched cheap listings — scans the cheapest N listings, fetches OpenSea rarity rank for each, dedupes per token, and flags rare tokens listed near floor. Filter by `--min-rank` or `--pct` to surface steals. Answers "is there a rare token slipping through at floor price?" | shipped |
 | [`collection-activity`](tools/collection-activity.mjs) | Full event timeline for a collection — sales, listings, offers (item/collection/trait), and transfers in one unified feed. Breakdowns by event sub-type, sale volume summary, and `--type` filter. Fills the gap between `recent-sales` (sales only) and `token-events` (per-token). Answers "what's actually happening in this collection right now?" | shipped |
 
@@ -443,6 +443,7 @@ collection-search  •  "pudgy penguins"  •  looking up…
         Pudgy Penguins is a collection of 8,888 NFTs...
 
 ────────────────────────────────────────────────────────────────────────
+search path: direct 1/3 hit(s); scan skipped; results 1/1
 Use the slug with: collection-stats <slug>  |  sweep-quote <slug>  |  listing-depth <slug>
 ```
 
@@ -466,7 +467,7 @@ Flags: `--chain <name>` (default ethereum), `--limit N` (max collections to scan
 
 Floor filters run after direct/scan matches are enriched with live stats; matches with unknown floor are excluded when a floor band is set. Use this when a broad query (for example `ape`) needs to resolve to an affordable or premium collection before passing the slug to market tools.
 
-JSON for agents includes a `search` receipt with `directCandidates`, `directHitCount`, `scanAttempted`, and `scanLimit` so callers can distinguish an exact slug hit from a fuzzy top-volume scan or a no-hit result:
+JSON for agents includes a `search` receipt with `directCandidates`, `directHitCount`, `scanAttempted`, `scanLimit`, `preFilterHitCount`, `resultCount`, `filteredOutBelowMinFloor`, `filteredOutAboveMaxFloor`, and `filteredOutMissingFloor` so callers can distinguish an exact slug hit from a fuzzy top-volume scan, a no-hit result, or an over-tight floor band:
 ```
 $ node tools/collection-search.mjs ape --min-floor 1 --max-floor 10 --json
 ```
