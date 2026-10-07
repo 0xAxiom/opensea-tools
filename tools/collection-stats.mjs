@@ -29,6 +29,8 @@ const SORT_FIELDS = {
   sales24h: "sales24h",
   bid: "bidFloorEth",
   liquidity: "bidToFloorPct",
+  marketcap: "floorMarketCapEth",
+  turnover: "floorTurnover24hPct",
 };
 
 function loadKey() {
@@ -49,7 +51,7 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid|liquidity] [--asc] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid|liquidity|marketcap|turnover] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
       `       collection-stats pudgypenguins azuki boredapeyachtclub --sort momentum --json\n` +
       `       collection-stats normies pudgypenguins --sort liquidity --json\n`,
@@ -178,6 +180,15 @@ async function fetchStats(slug, apiKey) {
       ? (Number(s.num_owners) / Number(col.total_supply)) * 100
       : null;
   const floorEth = d1.floor_price ?? s.floor_price ?? null;
+  const totalSupplyNumber = col.total_supply != null ? Number(col.total_supply) : null;
+  const floorMarketCapEth =
+    floorEth != null && totalSupplyNumber != null && Number.isFinite(totalSupplyNumber)
+      ? floorEth * totalSupplyNumber
+      : null;
+  const floorTurnover24hPct =
+    floorMarketCapEth != null && floorMarketCapEth > 0 && d1.volume != null
+      ? (d1.volume / floorMarketCapEth) * 100
+      : null;
   const bidFloorEth = topBids[0] ?? null;
   const liquidity = liquidityReceipt(floorEth, bidFloorEth);
 
@@ -190,6 +201,8 @@ async function fetchStats(slug, apiKey) {
     owners: s.num_owners ?? null,
     ownerDistributionPct,
     floorEth,
+    floorMarketCapEth,
+    floorTurnover24hPct,
     floorUsd: d1.floor_price_usd ?? s.floor_price_usd ?? null,
     volume24hEth: d1.volume ?? null,
     volumeUsd24h: d1.volume_usd ?? null,
@@ -243,6 +256,7 @@ function renderHuman(s) {
     `supply:      ${i(s.totalSupply)}   owners: ${i(s.owners)}${ratio != null ? `  (${(ratio * 100).toFixed(1)}% distributed)` : ""}`,
     ``,
     `floor:       ${f(s.floorEth)} ETH${s.floorUsd != null ? `   ($${Number(s.floorUsd).toFixed(0)})` : ""}`,
+    `floor cap:   ${f(s.floorMarketCapEth, 2)} ETH${s.floorTurnover24hPct != null ? `   24h turnover ${s.floorTurnover24hPct.toFixed(2)}%` : ""}`,
     `royalty:     ${s.creatorRoyaltyPct != null ? s.creatorRoyaltyPct.toFixed(1) + "%" : "n/a"}   protocol fee: ${s.protocolFeePct != null ? s.protocolFeePct.toFixed(1) + "%" : "n/a"}`,
     ``,
     `volume       24h: ${f(s.volume24hEth)} ETH${mom}`,
