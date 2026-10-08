@@ -9,6 +9,7 @@
 //   node collection-stats.mjs <slug>
 //   node collection-stats.mjs <slug> --json
 //   node collection-stats.mjs pudgypenguins azuki --sort floor --json   # multi-collection compare
+//   node collection-stats.mjs cool-cats --chain base --json             # chain-exact contract receipt
 
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const BASE = "https://api.opensea.io/api/v2";
+const SUPPORTED_CHAINS = new Set(["ethereum", "base", "polygon"]);
 
 const SORT_FIELDS = {
   floor: "floorEth",
@@ -51,10 +53,11 @@ function loadKey() {
 function usage(msg) {
   if (msg) process.stderr.write(`error: ${msg}\n\n`);
   process.stderr.write(
-    `usage: collection-stats <slug> [slug2 ...] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid|liquidity|marketcap|turnover] [--asc] [--json]\n` +
+    `usage: collection-stats <slug> [slug2 ...] [--chain ethereum|base|polygon] [--sort floor|volume24h|volume7d|volume30d|momentum|distribution|owners|supply|sales24h|bid|liquidity|marketcap|turnover] [--asc] [--json]\n` +
       `       collection-stats pudgypenguins\n` +
       `       collection-stats pudgypenguins azuki boredapeyachtclub --sort momentum --json\n` +
-      `       collection-stats normies pudgypenguins --sort liquidity --json\n`,
+      `       collection-stats normies pudgypenguins --sort liquidity --json\n` +
+      `       collection-stats cool-cats --chain base --json\n`,
   );
   process.exit(msg ? 1 : 0);
 }
@@ -62,6 +65,16 @@ function usage(msg) {
 function readFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
+  return value;
+}
+
+function parseChain(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) usage("--chain requires a non-empty value");
+  if (!SUPPORTED_CHAINS.has(value)) {
+    usage(`unsupported chain: ${raw} -- allowed: ${[...SUPPORTED_CHAINS].join(", ")}`);
+  }
   return value;
 }
 
@@ -77,11 +90,15 @@ function parseArgs(argv) {
   let json = false;
   let sort = null;
   let sortDir = "desc";
+  let chain = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") json = true;
     else if (a === "--asc") sortDir = "asc";
     else if (a === "--desc") sortDir = "desc";
+    else if (a === "--chain") {
+      chain = parseChain(readFlagValue(argv, i++, "--chain"));
+    }
     else if (a === "--sort") {
       const key = readFlagValue(argv, i++, "--sort");
       if (!SORT_FIELDS[key]) usage(`unknown --sort field: ${key}`);
@@ -91,7 +108,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
     else slugs.push(parseSlug(a));
   }
-  return { slugs, json, sort, sortDir };
+  return { slugs, json, sort, sortDir, chain };
 }
 
 async function osGet(path, apiKey) {
@@ -139,7 +156,7 @@ function liquidityReceipt(floorEth, bidFloorEth) {
   return { floorBidGapEth, floorBidGapPct, bidToFloorPct, liquidityStatus };
 }
 
-async function fetchStats(slug, apiKey) {
+async function fetchStats(slug, apiKey, selectedChain = null) {
   const [col, stats, offers] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey),
     osGet(`/collections/${slug}/stats`, apiKey),
@@ -151,6 +168,13 @@ async function fetchStats(slug, apiKey) {
   const d1 = stats.intervals?.find((i) => i.interval === "one_day") || {};
   const d7 = stats.intervals?.find((i) => i.interval === "seven_day") || {};
   const d30 = stats.intervals?.find((i) => i.interval === "thirty_day") || {};
+  const contracts = Array.isArray(col.contracts) ? col.contracts : [];
+  const selectedContract = selectedChain
+    ? contracts.find((c) => String(c.chain ?? "").toLowerCase() === selectedChain)
+    : contracts[0];
+  if (selectedChain && !selectedContract) {
+    throw new Error(`collection ${slug} has no ${selectedChain} contract`);
+  }
 
   // OpenSea protocol fee recipient (constant); exclude from creator royalty total
   const OPENSEA_FEE_ADDR = "0x0000a26b00c1f0df003000390027140000faa719";
@@ -195,8 +219,8 @@ async function fetchStats(slug, apiKey) {
   return {
     slug,
     name: col.name || slug,
-    chain: col.contracts?.[0]?.chain || "ethereum",
-    contract: col.contracts?.[0]?.address || null,
+    chain: selectedContract?.chain || selectedChain || "ethereum",
+    contract: selectedContract?.address || null,
     totalSupply: col.total_supply ?? null,
     owners: s.num_owners ?? null,
     ownerDistributionPct,
@@ -288,19 +312,20 @@ function compareStats(a, b, sort, sortDir) {
 }
 
 async function main() {
-  const { slugs, json, sort, sortDir } = parseArgs(process.argv.slice(2));
+  const { slugs, json, sort, sortDir, chain } = parseArgs(process.argv.slice(2));
   if (slugs.length === 0) usage("need at least one <slug>");
 
   const apiKey = loadKey();
 
-  const results = (await Promise.all(slugs.map((slug) => fetchStats(slug, apiKey))))
+  const results = (await Promise.all(slugs.map((slug) => fetchStats(slug, apiKey, chain))))
     .sort((a, b) => compareStats(a, b, sort, sortDir));
 
   if (json) {
+    const filters = { chain, sort, sortDir };
     const payload = results.length === 1
-      ? results[0]
-      : sort
-        ? { filters: { sort, sortDir }, collections: results }
+      ? { ...results[0], filters }
+      : sort || chain
+        ? { filters, collections: results }
         : results;
     process.stdout.write(JSON.stringify(payload, null, 2) + "\n");
   } else {
