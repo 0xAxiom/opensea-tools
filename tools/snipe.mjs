@@ -197,6 +197,32 @@ function stealScore({ rank, priceEth, vsFloor }, totalSupply) {
   return Math.max(0, (rarityWeight * 100) - (premiumPenalty * 35) + (discountBonus * 15));
 }
 
+function shellQuote(value) {
+  const s = String(value ?? "");
+  if (/^[A-Za-z0-9_./:=@+-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, `'"'"'`)}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  return [
+    "node",
+    "tools/snipe.mjs",
+    args.slug,
+    "--chain",
+    args.chain,
+    "--limit",
+    String(args.limit),
+    "--cursor",
+    nextCursor,
+    ...(args.minRank != null ? ["--min-rank", String(args.minRank)] : []),
+    ...(args.pct != null ? ["--pct", String(args.pct)] : []),
+    ...(args.maxPremium != null ? ["--max-premium", String(args.maxPremium)] : []),
+    ...(args.maxPrice != null ? ["--max-price", String(args.maxPrice)] : []),
+    "--json",
+  ].map(shellQuote).join(" ");
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const key = loadKey();
@@ -277,24 +303,7 @@ async function main() {
     .filter((e) => e.steal_score != null)
     .sort((a, b) => (b.steal_score ?? -1) - (a.steal_score ?? -1));
 
-  const resumeCommand = nextCursor
-    ? [
-        "node",
-        "tools/snipe.mjs",
-        args.slug,
-        "--chain",
-        args.chain,
-        "--limit",
-        String(args.limit),
-        "--cursor",
-        nextCursor,
-        ...(args.minRank != null ? ["--min-rank", String(args.minRank)] : []),
-        ...(args.pct != null ? ["--pct", String(args.pct)] : []),
-        ...(args.maxPremium != null ? ["--max-premium", String(args.maxPremium)] : []),
-        ...(args.maxPrice != null ? ["--max-price", String(args.maxPrice)] : []),
-        "--json",
-      ].join(" ")
-    : null;
+  const resumeCommand = buildResumeCommand(args, nextCursor);
 
   if (args.json) {
     process.stdout.write(
@@ -349,6 +358,9 @@ async function main() {
 
   if (priceFiltered.length === 0) {
     console.log(`(no listings match filter -- try a looser --min-rank, --pct, --max-premium, or --max-price)`);
+    if (resumeCommand) {
+      console.log(`resume: ${resumeCommand}`);
+    }
     console.log(sep);
     return;
   }
