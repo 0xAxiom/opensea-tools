@@ -394,7 +394,7 @@ Wallet input is fail-closed: the address must be a 20-byte EVM address, `--chain
 
 Only ETH and WETH sales are counted in P&L — ERC-20 purchases are skipped to keep the ETH basis clean. Tokens received without a matching buy (airdrop, transfer) are noted as `no-cost-basis` in JSON output.
 
-JSON for agents includes `nextCursor`, `pagesScanned`, `stoppedByLimit`, `filters.chain`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, realized/unrealized/net ROI percentages (`realized.roiPct`, `unrealized.roiPct`, `totalNetRoiPct`), plus per-position `roiPct` in `topWins` / `topLosses` so agents can rank capital efficiency without scraping or recomputing the human table. Resume older sale-event pages without recomputing page 1:
+JSON for agents includes `nextCursor`, an exact shell-quoted `resumeCommand`, `pagesScanned`, `stoppedByLimit`, `filters.chain`, `filters.cursor`, `filters.top`, `filters.byCollection`, `realized.noCostBasisCount`, `unrealized.floorsFetched`, realized/unrealized/net ROI percentages (`realized.roiPct`, `unrealized.roiPct`, `totalNetRoiPct`), plus per-position `roiPct` in `topWins` / `topLosses` so agents can rank capital efficiency without scraping or recomputing the human table. The human view prints the same `resume:` command when OpenSea returns a cursor, preserving normalized chain, top-count, by-collection mode, and shell-sensitive cursors. Resume older sale-event pages without recomputing page 1:
 ```
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --by-collection --json
 $ node tools/wallet-pnl.mjs 0xd8... --limit 200 --cursor "$NEXT_CURSOR" --by-collection --json

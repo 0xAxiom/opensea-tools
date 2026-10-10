@@ -323,6 +323,31 @@ function shortKey(key) {
   return `${slug}#${tokenId}`;
 }
 
+function shellQuote(value) {
+  const s = String(value);
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const cmd = [
+    "node",
+    "tools/wallet-pnl.mjs",
+    args.address,
+    "--chain",
+    args.chain,
+    "--limit",
+    String(args.limit),
+    "--top",
+    String(args.top),
+    "--cursor",
+    nextCursor,
+    ...(args.byCollection ? ["--by-collection"] : []),
+    "--json",
+  ];
+  return cmd.map(shellQuote).join(" ");
+}
+
 // ── per-collection breakdown ───────────────────────────────────────────────────
 
 function buildCollectionBreakdown(realized, open, floorMap) {
@@ -370,6 +395,7 @@ async function main() {
 
   const scan = await fetchSaleEvents(args.address, args.chain, apiKey, args.limit, args.cursor);
   const { events, pagesScanned, nextCursor, stoppedByLimit } = scan;
+  const resumeCommand = buildResumeCommand(args, nextCursor);
 
   if (events.length === 0) {
     if (args.json) {
@@ -380,6 +406,7 @@ async function main() {
           events: 0,
           pagesScanned,
           nextCursor,
+          resumeCommand,
           stoppedByLimit,
           filters: { chain: args.chain, limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
           realized: [],
@@ -445,6 +472,7 @@ async function main() {
       eventsAnalyzed: events.length,
       pagesScanned,
       nextCursor,
+      resumeCommand,
       stoppedByLimit,
       filters: { chain: args.chain, limit: args.limit, top: args.top, byCollection: args.byCollection, cursor: args.cursor },
       realized: {
@@ -567,7 +595,7 @@ async function main() {
     console.log(`note: capped at --limit ${args.limit} events; increase for fuller history`);
   }
   if (nextCursor) {
-    console.log(`resume: wallet-pnl ${args.address} --chain ${args.chain} --limit ${args.limit} --cursor "${nextCursor}" --json`);
+    console.log(`resume: ${resumeCommand}`);
   }
 }
 
