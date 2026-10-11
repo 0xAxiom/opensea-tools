@@ -211,6 +211,22 @@ async function fetchTraitFloor(slug, traitObjs, limit, pages, cursor, apiKey) {
   };
 }
 
+function shellQuote(value) {
+  const s = String(value ?? "");
+  if (/^[A-Za-z0-9_./:=@+-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, `'"'"'`)}'`;
+}
+
+function buildResumeCommand(args, nextCursor) {
+  if (!nextCursor) return null;
+  const parts = ["node", "tools/trait-floor.mjs", args.slug, ...args.traits];
+  if (args.limit !== 5) parts.push("--limit", String(args.limit));
+  if (args.pages !== 1) parts.push("--pages", String(args.pages));
+  parts.push("--cursor", nextCursor);
+  if (args.json) parts.push("--json");
+  return parts.map(shellQuote).join(" ");
+}
+
 function renderHuman(r) {
   const f = (n, d = 4) => (n == null ? "n/a" : Number(n).toFixed(d));
   const traitStr = r.traits.map((t) => `${t.traitType}:${t.value}`).join(" + ");
@@ -230,8 +246,16 @@ function renderHuman(r) {
     `listings found:     ${r.listingsFound}  (pages ${r.pagesScanned}/${r.filters.pages})`,
   ];
 
+  if (r.nextCursor) {
+    lines.push(`next page:         available in JSON as nextCursor (resume with --cursor)`);
+  }
+
+  if (r.resumeCommand) {
+    lines.push(`resume:           ${r.resumeCommand}`);
+  }
+
   if (r.stoppedByPageLimit) {
-    lines.push(`page cap hit:      use JSON nextCursor with --cursor, or raise --pages`);
+    lines.push(`page cap hit:      use resume command, JSON nextCursor, or raise --pages`);
   }
 
   if (r.listings.length > 0) {
@@ -256,6 +280,7 @@ async function main() {
   const apiKey = loadKey();
 
   const result = await fetchTraitFloor(args.slug, traitObjs, args.limit, args.pages, args.cursor, apiKey);
+  result.resumeCommand = buildResumeCommand(args, result.nextCursor);
 
   if (args.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
