@@ -114,6 +114,19 @@ function rarityBand(percent) {
   return "common";
 }
 
+function parseEthNumber(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function askFloorComparison(askEth, floorEth) {
+  if (askEth == null || floorEth == null || floorEth <= 0) return "unknown";
+  const deltaPct = ((askEth - floorEth) / floorEth) * 100;
+  if (Math.abs(deltaPct) < 0.5) return "at_floor";
+  return deltaPct > 0 ? "premium" : "discount";
+}
+
 async function fetchRarityRank(slug, tokenId, chain, apiKey) {
   // Step 1: get collection to find contract address + total supply
   const colData = await osGet(`/collections/${slug}`, apiKey);
@@ -122,6 +135,9 @@ async function fetchRarityRank(slug, tokenId, chain, apiKey) {
 
   const totalSupply = colData.total_supply ?? null;
   const colName = colData.name ?? slug;
+  const collectionFloorEth = parseEthNumber(
+    colData.stats?.floor_price ?? colData.floor_price ?? colData.floorPrice,
+  );
 
   // Step 2: NFT data (traits + OpenSea rarity rank) and trait counts in parallel
   const [nftData, traitData] = await Promise.all([
@@ -191,7 +207,17 @@ async function fetchRarityRank(slug, tokenId, chain, apiKey) {
     rarityPercent,
     rarityBand: rarityBand(rarityPercent),
     rarestTraits: annotatedTraits.slice(0, 5),
+    collectionFloorEth,
     listingEthVal,
+    askFloorDeltaEth:
+      listingEthVal != null && collectionFloorEth != null
+        ? listingEthVal - collectionFloorEth
+        : null,
+    askFloorDeltaPct:
+      listingEthVal != null && collectionFloorEth != null && collectionFloorEth > 0
+        ? ((listingEthVal - collectionFloorEth) / collectionFloorEth) * 100
+        : null,
+    askFloorComparison: askFloorComparison(listingEthVal, collectionFloorEth),
     imageUrl,
     traits: annotatedTraits,
     traitCount: traits.length,
@@ -213,6 +239,12 @@ function renderHuman(r) {
       : "";
   const askStr =
     r.listingEthVal != null ? `${f(r.listingEthVal, 4)} ETH` : "not listed";
+  const floorStr =
+    r.collectionFloorEth != null ? `${f(r.collectionFloorEth, 4)} ETH` : "n/a";
+  const askVsFloorStr =
+    r.askFloorDeltaPct == null
+      ? "n/a"
+      : `${r.askFloorComparison} (${r.askFloorDeltaEth >= 0 ? "+" : ""}${f(r.askFloorDeltaEth, 4)} ETH, ${r.askFloorDeltaPct >= 0 ? "+" : ""}${r.askFloorDeltaPct.toFixed(1)}%)`;
 
   const lines = [
     `opensea-rarity-rank  •  ${r.colName} #${r.tokenId}  •  ${r.chain}`,
@@ -220,6 +252,8 @@ function renderHuman(r) {
     `rarity rank:   ${rankStr}${topPct}`,
     `rarity score:  ${r.rarityScore != null ? r.rarityScore.toFixed(4) : "n/a"}${r.rarityStrategy ? ` (${r.rarityStrategy})` : ""}`,
     `current ask:   ${askStr}`,
+    `floor:         ${floorStr}`,
+    `ask vs floor:  ${askVsFloorStr}`,
     `traits:        ${r.traitCount}`,
     `─────────────────────────────────────────────────────`,
   ];
