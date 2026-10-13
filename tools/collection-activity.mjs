@@ -275,24 +275,25 @@ function parseEvent(ev) {
   return { type, orderType, displayType, ts, tokenId, tokenName, osUrl, chain, price, from, to };
 }
 
-// Determine if an event passes the user's --type filter
-function matchesFilter(ev, types, priceFilter = {}) {
+// Determine whether an event passes filters, with one primary rejection reason
+// for agent-readable filter accounting.
+function filterEvent(ev, types, priceFilter = {}) {
   if (priceFilter.wallet) {
     const actors = [ev.from, ev.to].filter(Boolean).map((addr) => addr.toLowerCase());
-    if (!actors.includes(priceFilter.wallet)) return false;
+    if (!actors.includes(priceFilter.wallet)) return { ok: false, reason: "wallet" };
   }
-  if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return false;
+  if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return { ok: false, reason: "since" };
   if (priceFilter.minEth != null || priceFilter.maxEth != null) {
-    if (ev.price == null) return false;
-    if (priceFilter.minEth != null && ev.price < priceFilter.minEth) return false;
-    if (priceFilter.maxEth != null && ev.price > priceFilter.maxEth) return false;
+    if (ev.price == null) return { ok: false, reason: "unpriced" };
+    if (priceFilter.minEth != null && ev.price < priceFilter.minEth) return { ok: false, reason: "below_min_eth" };
+    if (priceFilter.maxEth != null && ev.price > priceFilter.maxEth) return { ok: false, reason: "above_max_eth" };
   }
-  if (!types) return true;
+  if (!types) return { ok: true, reason: null };
   for (const t of types) {
-    if (t === ev.type) return true;
-    if (t === ev.orderType) return true;
+    if (t === ev.type) return { ok: true, reason: null };
+    if (t === ev.orderType) return { ok: true, reason: null };
   }
-  return false;
+  return { ok: false, reason: "type" };
 }
 
 async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null, chain = "ethereum") {
@@ -304,6 +305,17 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
   let rawEventsScanned = 0;
   let stoppedByPageLimit = false;
   let stoppedBySince = false;
+  const filterCounts = {
+    rawEventsScanned: 0,
+    matchedEvents: 0,
+    filteredOutTotal: 0,
+    filteredOutByWallet: 0,
+    filteredOutBeforeSince: 0,
+    filteredOutUnpriced: 0,
+    filteredOutBelowMinEth: 0,
+    filteredOutAboveMaxEth: 0,
+    filteredOutByType: 0,
+  };
 
   while (events.length < limit && pagesScanned < maxPages) {
     const qs = new URLSearchParams({ limit: String(perPage), chain });
@@ -318,16 +330,36 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     const raw = data.asset_events ?? [];
     pagesScanned++;
     rawEventsScanned += raw.length;
+    filterCounts.rawEventsScanned += raw.length;
     let reachedSinceBoundary = false;
     for (const ev of raw) {
       if (events.length >= limit) break;
       const parsed = parseEvent(ev);
-      if (priceFilter.afterTs != null && parsed.ts < priceFilter.afterTs) {
+      const decision = filterEvent(parsed, types, priceFilter);
+      if (decision.reason === "since") {
         reachedSinceBoundary = true;
-        continue;
       }
-      if (matchesFilter(parsed, types, priceFilter)) {
+      if (decision.ok) {
         events.push(parsed);
+        filterCounts.matchedEvents++;
+      } else if (decision.reason === "wallet") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutByWallet++;
+      } else if (decision.reason === "since") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutBeforeSince++;
+      } else if (decision.reason === "unpriced") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutUnpriced++;
+      } else if (decision.reason === "below_min_eth") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutBelowMinEth++;
+      } else if (decision.reason === "above_max_eth") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutAboveMaxEth++;
+      } else if (decision.reason === "type") {
+        filterCounts.filteredOutTotal++;
+        filterCounts.filteredOutByType++;
       }
     }
 
@@ -340,7 +372,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     stoppedByPageLimit = true;
   }
 
-  return { events, pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor: cursor };
+  return { events, pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor: cursor, filterCounts };
 }
 
 function sortEvents(events, direction) {
@@ -444,7 +476,7 @@ async function main() {
     fetchCollectionName(args.slug, key),
     fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor, args.chain),
   ]);
-  const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor } = activity;
+  const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor, filterCounts } = activity;
   const events = sortEvents(activity.events, args.sort);
   const resumeCommand = buildResumeCommand(args, nextCursor);
 
@@ -485,6 +517,7 @@ async function main() {
         stoppedBySince,
         nextCursor,
         resumeCommand,
+        filterCounts,
         typeCounts: counts,
         saleVolume: saleCount > 0 ? +totalVol.toFixed(6) : null,
         events,
@@ -519,6 +552,18 @@ async function main() {
   const walletStr = args.wallet ? `  *  wallet: ${shortAddr(args.wallet)}` : "";
   const capStr = stoppedByPageLimit ? "  *  page cap hit (use JSON nextCursor with --cursor, or raise --pages)" : "";
   console.log(`${events.length} events${pageStr}${walletStr}  *  ${summaryParts.join("  ")}${volStr}${capStr}`);
+  const filteredOutTotal = filterCounts.filteredOutTotal;
+  if (filteredOutTotal > 0) {
+    const filteredParts = [
+      filterCounts.filteredOutByWallet ? `wallet:${filterCounts.filteredOutByWallet}` : null,
+      filterCounts.filteredOutBeforeSince ? `since:${filterCounts.filteredOutBeforeSince}` : null,
+      filterCounts.filteredOutUnpriced ? `unpriced:${filterCounts.filteredOutUnpriced}` : null,
+      filterCounts.filteredOutBelowMinEth ? `below-min:${filterCounts.filteredOutBelowMinEth}` : null,
+      filterCounts.filteredOutAboveMaxEth ? `above-max:${filterCounts.filteredOutAboveMaxEth}` : null,
+      filterCounts.filteredOutByType ? `type:${filterCounts.filteredOutByType}` : null,
+    ].filter(Boolean);
+    console.log(`filtered out: ${filteredOutTotal}${filteredParts.length ? ` (${filteredParts.join(", ")})` : ""}`);
+  }
   console.log(SEP);
   console.log(
     "type".padEnd(11) +
