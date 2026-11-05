@@ -278,11 +278,14 @@ function parseEvent(ev) {
 // Determine whether an event passes filters, with one primary rejection reason
 // for agent-readable filter accounting.
 function filterEvent(ev, types, priceFilter = {}) {
+  // The feed is newest-first. Age boundaries are scan boundaries, not merely
+  // another predicate: evaluate them before narrower filters so a stale event
+  // from a different wallet/type still stops pagination.
+  if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return { ok: false, reason: "since" };
   if (priceFilter.wallet) {
     const actors = [ev.from, ev.to].filter(Boolean).map((addr) => addr.toLowerCase());
     if (!actors.includes(priceFilter.wallet)) return { ok: false, reason: "wallet" };
   }
-  if (priceFilter.afterTs != null && ev.ts < priceFilter.afterTs) return { ok: false, reason: "since" };
   if (priceFilter.minEth != null || priceFilter.maxEth != null) {
     if (ev.price == null) return { ok: false, reason: "unpriced" };
     if (priceFilter.minEth != null && ev.price < priceFilter.minEth) return { ok: false, reason: "below_min_eth" };
