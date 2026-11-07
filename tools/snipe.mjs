@@ -91,7 +91,10 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--json") { args.json = true; }
     else if (a === "--chain") { args.chain = parseChain(requireFlagValue(argv, i++, "--chain")); }
-    else if (a === "--cursor") { args.cursor = requireFlagValue(argv, i++, "--cursor").trim(); }
+    else if (a === "--cursor") {
+      args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      if (!args.cursor) usage("--cursor requires a non-empty value");
+    }
     else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 50); }
     else if (a === "--min-rank") { args.minRank = parsePositiveInt(requireFlagValue(argv, i++, "--min-rank"), "--min-rank"); }
     else if (a === "--pct") { args.pct = parseNonNegativeNumber(requireFlagValue(argv, i++, "--pct"), "--pct"); }
