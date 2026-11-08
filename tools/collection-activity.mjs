@@ -160,7 +160,10 @@ function parseArgs(argv) {
     if (a === "--json") args.json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain") args.chain = parseChain(requireFlagValue(argv, i++, "--chain"));
-    else if (a === "--cursor") args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
+    else if (a === "--cursor") {
+      args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      if (!args.cursor) usage("--cursor requires a non-empty value");
+    }
     else if (a === "--min-eth") args.minEth = parseEthAmount(requireFlagValue(argv, i++, "--min-eth"), "--min-eth");
     else if (a === "--max-eth") args.maxEth = parseEthAmount(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
     else if (a === "--since") args.since = parseSinceWindow(requireFlagValue(argv, i++, "--since"));
