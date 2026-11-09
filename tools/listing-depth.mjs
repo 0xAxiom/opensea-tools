@@ -106,7 +106,11 @@ function parseArgs(argv) {
     } else if (a === "--pages") {
       maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
     } else if (a === "--cursor") {
-      cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      const rawCursor = argv[i + 1];
+      if (rawCursor == null || rawCursor.startsWith("--")) usage("--cursor requires a value");
+      cursor = String(rawCursor).trim();
+      i++;
+      if (!cursor) usage("--cursor requires a non-empty token");
     } else if (a === "--max-eth") {
       maxEth = parsePositiveEth(requireFlagValue(argv, i++, "--max-eth"), "--max-eth");
     } else if (a === "--chain") {
