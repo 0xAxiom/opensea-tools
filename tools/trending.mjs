@@ -138,7 +138,7 @@ async function osGet(path, apiKey) {
   return res.json();
 }
 
-async function fetchCollectionStats(slug, apiKey) {
+async function fetchCollectionStats(slug, apiKey, selectedChain) {
   const [meta, stats] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey).catch(() => ({ name: slug, contracts: [] })),
     osGet(`/collections/${slug}/stats`, apiKey).catch(() => ({})),
@@ -152,7 +152,7 @@ async function fetchCollectionStats(slug, apiKey) {
   return {
     slug,
     name: meta.name || slug,
-    chain: meta.contracts?.[0]?.chain || "unknown",
+    chain: selectedChain,
     floor: s.floor_price ?? null,
     volume_1d: d1.volume ?? null,
     volume_7d: d7.volume ?? null,
@@ -222,7 +222,7 @@ async function main() {
   const results = [];
   for (let i = 0; i < slugs.length; i += BATCH) {
     const batch = slugs.slice(i, i + BATCH);
-    const settled = await Promise.allSettled(batch.map((s) => fetchCollectionStats(s, apiKey)));
+    const settled = await Promise.allSettled(batch.map((s) => fetchCollectionStats(s, apiKey, chain)));
     for (const r of settled) {
       if (r.status === "fulfilled") results.push(r.value);
     }
