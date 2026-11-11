@@ -57,6 +57,7 @@ function parseSinceWindow(raw) {
   if (!Number.isFinite(amount) || amount <= 0) usage("--since must be greater than zero");
   const unitSeconds = { s: 1, m: 60, h: 3600, d: 86400 }[match[2]];
   const seconds = Math.floor(amount * unitSeconds);
+  if (seconds < 1) usage("--since window must be at least one second");
   return {
     label: value,
     seconds,
