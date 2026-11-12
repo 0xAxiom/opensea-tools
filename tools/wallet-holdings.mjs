@@ -139,9 +139,10 @@ async function fetchFloor(slug, apiKey) {
     return {
       floor: data.total?.floor_price ?? null,
       symbol: data.total?.floor_price_symbol ?? "ETH",
+      error: null,
     };
   } catch {
-    return { floor: null, symbol: "ETH" };
+    return { floor: null, symbol: "ETH", error: "stats_unavailable" };
   }
 }
 
@@ -230,13 +231,15 @@ async function main() {
   const rows = [];
   let totalEth = 0;
   let totalFloorless = 0;
+  let floorFetchFailures = 0;
 
   for (const [slug, items] of bySlug) {
-    const { floor, symbol } = floors.get(slug) || { floor: null, symbol: "ETH" };
+    const { floor, symbol, error = null } = floors.get(slug) || { floor: null, symbol: "ETH", error: "floor unavailable" };
     const count = items.length;
     const valueEth = floor != null && symbol === "ETH" ? floor * count : null;
     if (valueEth != null) totalEth += valueEth;
     else totalFloorless += count;
+    if (error) floorFetchFailures += 1;
 
     rows.push({
       collection: slug,
@@ -245,6 +248,7 @@ async function main() {
       floor_raw: floor,
       floor_symbol: symbol,
       estimated_value_eth: valueEth,
+      floor_error: error,
       tokens: items.map((n) => ({ id: n.identifier, name: n.name, url: n.opensea_url })),
     });
   }
@@ -268,6 +272,7 @@ async function main() {
         estimated_total_eth: Math.round(totalEth * 10000) / 10000,
         estimated_total_usd: Math.round(totalEth * ETH_USD),
         nfts_without_floor: totalFloorless,
+        floor_fetch_failures: floorFetchFailures,
         pagesScanned: scan.pagesScanned,
         nextCursor: scan.nextCursor,
         resumeCommand,
@@ -289,6 +294,7 @@ async function main() {
   process.stdout.write("\n");
   process.stdout.write(`est. value:    ${fmt(totalEth)} ETH  (${fmtUsd(totalEth)})`);
   if (totalFloorless > 0) process.stdout.write(`  +${totalFloorless} NFTs w/o floor`);
+  if (floorFetchFailures > 0) process.stdout.write(`  (${floorFetchFailures} floor fetch failure${floorFetchFailures === 1 ? "" : "s"})`);
   process.stdout.write("\n" + bar + "\n");
 
   const colW = 28;
