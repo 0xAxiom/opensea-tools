@@ -261,7 +261,7 @@ boredbobs                        1       1 ETH         1 ETH
 ```
 
 Flags: `--chain` (default `ethereum`; also `base`, `polygon`), `--limit N` (displayed collections), `--max-pages N` (200 NFTs/page, default 20), `--cursor TOKEN`, `--json`.
-`wallet-holdings` input is fail-closed before any OpenSea request: the address must be a 20-byte EVM address, `--chain` is trimmed/lowercased and restricted to `ethereum`, `base`, or `polygon`, integer flags must be full-string positive integers, flags requiring values cannot consume another flag or blank value, unknown flags are rejected, and extra positionals are rejected.
+`wallet-holdings` input is fail-closed before any OpenSea request: the address must be a 20-byte EVM address, `--chain` is trimmed/lowercased and restricted to `ethereum`, `base`, or `polygon`, integer flags must be full-string positive integers within their documented limits (`--max-pages` rejects values above 50), flags requiring values cannot consume another flag or blank value, unknown flags are rejected, and extra positionals are rejected.
 Collections priced in non-ETH tokens are excluded from the ETH total but shown with their native floor. JSON includes `filters.chain`, `filters.cursor`, `pagesScanned`, `stoppedByPageLimit`, `nextCursor`, `floor_fetch_failures`, per-collection `floor_error`, and an exact shell-quoted `resumeCommand`; the human view reports floor-fetch failures and prints the same `resume:` line so agents can distinguish an empty floor from an unavailable stats request while continuing capped portfolio scans without reconstructing command state or repeating earlier NFT pages:
 
 ```

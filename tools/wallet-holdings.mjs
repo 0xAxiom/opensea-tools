@@ -55,7 +55,8 @@ function parsePositiveInt(raw, flagName, max = null) {
   if (!/^\d+$/.test(value)) usage(`${flagName} must be a positive integer`);
   const n = Number.parseInt(value, 10);
   if (!Number.isSafeInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
-  return max == null ? n : Math.min(max, n);
+  if (max != null && n > max) usage(`${flagName} must be no greater than ${max}`);
+  return n;
 }
 
 function parseWallet(raw) {
