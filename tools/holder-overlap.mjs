@@ -102,11 +102,15 @@ async function resolveCollection(slug, apiKey) {
   if (contracts.length === 0) throw new Error(`No contracts found for collection "${slug}"`);
   const c = contracts[0];
   const chain = (c.chain || "ethereum").toLowerCase();
+  if (!Object.hasOwn(BLOCKSCOUT, chain)) {
+    throw new Error(`Unsupported holder chain "${chain}" for collection "${slug}"`);
+  }
   return { address: c.address, chain, name: data.name || slug, supply: data.total_supply ?? null };
 }
 
 async function fetchHolders(contractAddress, chain, maxPages) {
-  const base = BLOCKSCOUT[chain] || BLOCKSCOUT.ethereum;
+  const base = BLOCKSCOUT[chain];
+  if (!base) throw new Error(`Unsupported holder chain "${chain}"`);
   const holders = new Map();
   let nextParams = null;
   let pagesScanned = 0;

@@ -152,6 +152,8 @@ Flags: `--max-pages N` (default 10; increase for large collections), `--json`.
 
 Cross-chain: Blockscout endpoints are selected per collection's native chain (ethereum, base, polygon). JSON includes `filters.maxPages`, per-collection `holderPagesScanned`, per-collection `stoppedByPageLimit`, and top-level `stoppedByPageLimit` so agents can tell whether overlap math reflects exhausted holder pages or a capped scan.
 
+`holder-overlap` fails closed when OpenSea reports a collection contract on a chain without a matching Blockscout endpoint; it never silently queries Ethereum while reporting another chain.
+
 ### collection-stats
 
 ```
