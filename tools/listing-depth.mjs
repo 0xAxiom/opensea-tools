@@ -244,7 +244,7 @@ function firstGapReceipt(prices, bands) {
     return { firstGapEth: null, firstGapPctAboveFloor: null };
   }
   const floor = prices[0];
-  for (let i = 1; i < bands.length - 1; i++) {
+  for (let i = 1; i < bands.length; i++) {
     if (bands[i].count === 0 && bands[i - 1].count > 0) {
       const firstGapEth = bands[i].lo;
       return {
