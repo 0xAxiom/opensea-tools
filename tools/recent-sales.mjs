@@ -146,7 +146,13 @@ function parseArgs(argv) {
     } else if (a === "--pages") {
       maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
     } else if (a === "--cursor") {
-      cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      const rawCursor = argv[i + 1];
+      if (rawCursor == null) usage("--cursor requires a value");
+      const normalizedCursor = String(rawCursor).trim();
+      if (normalizedCursor.startsWith("-")) usage("--cursor requires a value");
+      cursor = normalizedCursor;
+      i++;
+      if (!cursor) usage("--cursor requires a non-empty token");
     } else if (a === "--min-price") {
       minPrice = parsePrice(requireFlagValue(argv, i++, "--min-price"), "--min-price");
     } else if (a === "--max-price") {
