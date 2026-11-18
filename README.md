@@ -341,9 +341,9 @@ price range (ETH)           count   pct   distribution         cum
 ─────────────────────────────────────────────────────────────────
 ```
 
-Flags: `--bands N` (default 10, max 50), `--pages N` (default 20), `--cursor TOKEN`, `--max-eth N`, `--chain ethereum|base|polygon`, `--json`.
+Flags: `--bands N` (default 10, max 50), `--pages N` (default 20, max 100), `--cursor TOKEN`, `--max-eth N`, `--chain ethereum|base|polygon`, `--json`.
 
-`listing-depth` input is fail-closed before any OpenSea request: unknown flags are rejected, flags that need values cannot consume another flag, integer flags require full-string positive integers, flag values and slugs must be non-blank, `--cursor` must be a non-empty continuation token, `--max-eth` requires a full-string positive ETH amount, and `--chain` is trimmed, lowercased, and restricted to `ethereum`, `base`, or `polygon`.
+`listing-depth` input is fail-closed before any OpenSea request: unknown flags are rejected, flags that need values cannot consume another flag, integer flags require full-string positive integers within their caps (`--bands` ≤ 50, `--pages` ≤ 100), flag values and slugs must be non-blank, `--cursor` must be a non-empty continuation token, `--max-eth` requires a full-string positive ETH amount, and `--chain` is trimmed, lowercased, and restricted to `ethereum`, `base`, or `polygon`.
 
 Use `--max-eth` when an agent only cares about listings inside a target buy ceiling; JSON echoes `filters.maxEth`, `filters.chain`, `listingsScanned`, `filteredOutAboveMaxEth`, `floorBandCount`, `floorBandPct`, `firstGapEth`, `firstGapPctAboveFloor`, `nextCursor`, and `resumeCommand` so the cutoff, selected OpenSea chain, immediate floor-wall density, first thin-air wall, and exact paginated continuation command are auditable.
 

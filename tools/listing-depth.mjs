@@ -105,7 +105,7 @@ function parseArgs(argv) {
     else if (a === "--bands") {
       bands = parsePositiveInt(requireFlagValue(argv, i++, "--bands"), "--bands", 50);
     } else if (a === "--pages") {
-      maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages");
+      maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages", 100);
     } else if (a === "--cursor") {
       const rawCursor = argv[i + 1];
       if (rawCursor == null || rawCursor.startsWith("--")) usage("--cursor requires a value");
