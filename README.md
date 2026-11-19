@@ -347,7 +347,7 @@ Flags: `--bands N` (default 10, max 50), `--pages N` (default 20, max 100), `--c
 
 Use `--max-eth` when an agent only cares about listings inside a target buy ceiling; JSON echoes `filters.maxEth`, `filters.chain`, `listingsScanned`, `filteredOutAboveMaxEth`, `floorBandCount`, `floorBandPct`, `firstGapEth`, `firstGapPctAboveFloor`, `nextCursor`, and `resumeCommand` so the cutoff, selected OpenSea chain, immediate floor-wall density, first thin-air wall, and exact paginated continuation command are auditable.
 
-JSON for agents (per-band loEth/hiEth/count array) includes `nextCursor`; resume deeper listing-book scans without repeating earlier pages:
+JSON for agents (per-band loEth/hiEth/count array) includes `nextCursor`, `stoppedByPageLimit`, and `resumeCommand`; resume deeper listing-book scans without repeating earlier pages:
 ```
 $ node tools/listing-depth.mjs pudgypenguins --bands 8 --json
 $ node tools/listing-depth.mjs pudgypenguins --bands 8 --max-eth 6 --json

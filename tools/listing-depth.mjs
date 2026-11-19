@@ -204,6 +204,7 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
     uniqueTokens: prices.length,
     listingsScanned: rawPrices.length,
     maxEth,
+    maxPages,
     filteredOutAboveMaxEth: rawPrices.length - prices.length,
     nextCursor: cursor || null,
     stoppedByPageLimit: Boolean(cursor && pages >= maxPages),
@@ -292,7 +293,16 @@ function bar(count, max, width = 20) {
 }
 
 function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
-  const { prices, pagesScanned, uniqueTokens, nextCursor, listingsScanned, maxEth, filteredOutAboveMaxEth } = result;
+  const {
+    prices,
+    pagesScanned,
+    uniqueTokens,
+    nextCursor,
+    listingsScanned,
+    maxEth,
+    filteredOutAboveMaxEth,
+    stoppedByPageLimit,
+  } = result;
   if (prices.length === 0) {
     const base = maxEth === null
       ? `listing-depth  •  ${slug}  •  no active listings found`
@@ -316,6 +326,7 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
     maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    stoppedByPageLimit ? `scan cap:  ${pagesScanned} pages reached (--pages ${result.maxPages}); resume to continue` : null,
     `floor band: ${floorBandCount} listings (${floorBandPct.toFixed(0)}% of shown book)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
     resumeCommand ? `resume: ${resumeCommand}` : null,
