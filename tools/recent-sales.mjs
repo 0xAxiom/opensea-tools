@@ -221,12 +221,24 @@ function matchesSaleFilter(sale, { minPrice, maxPrice, afterTs }) {
   return true;
 }
 
+function emptyFilterCounts() {
+  return {
+    raw: 0,
+    matched: 0,
+    filteredOutSince: 0,
+    filteredOutUnpriced: 0,
+    filteredOutBelowMin: 0,
+    filteredOutAboveMax: 0,
+  };
+}
+
 async function fetchSales(slug, chain, limit, maxPages, apiKey, startCursor = null, filters = { minPrice: null, maxPrice: null, afterTs: null }) {
   const sales = [];
   let cursor = startCursor;
   let pages = 0;
   let salesScanned = 0;
   let reachedSinceBoundary = false;
+  const filterCounts = emptyFilterCounts();
 
   const perPage = 50; // OS API max per page is 50; filters may need deeper scans
 
@@ -263,11 +275,30 @@ async function fetchSales(slug, chain, limit, maxPages, apiKey, startCursor = nu
         chain: ev.chain ?? "ethereum",
       };
       salesScanned++;
+      filterCounts.raw++;
       if (filters.afterTs !== null && sale.timestamp < filters.afterTs) {
         reachedSinceBoundary = true;
+        filterCounts.filteredOutSince++;
         continue;
       }
-      if (matchesSaleFilter(sale, filters)) sales.push(sale);
+      if (filters.minPrice !== null || filters.maxPrice !== null) {
+        if (sale.price === null || (sale.currency !== "ETH" && sale.currency !== "WETH")) {
+          filterCounts.filteredOutUnpriced++;
+          continue;
+        }
+        if (filters.minPrice !== null && sale.price < filters.minPrice) {
+          filterCounts.filteredOutBelowMin++;
+          continue;
+        }
+        if (filters.maxPrice !== null && sale.price > filters.maxPrice) {
+          filterCounts.filteredOutAboveMax++;
+          continue;
+        }
+      }
+      if (matchesSaleFilter(sale, filters)) {
+        sales.push(sale);
+        filterCounts.matched++;
+      }
     }
 
     cursor = data.next ?? null;
@@ -282,6 +313,7 @@ async function fetchSales(slug, chain, limit, maxPages, apiKey, startCursor = nu
     nextCursor: cursor,
     stoppedByPageLimit: Boolean(cursor && sales.length < limit && pages >= maxPages),
     stoppedBySince: reachedSinceBoundary,
+    filterCounts,
   };
 }
 
@@ -308,7 +340,7 @@ async function run() {
     resolveCollectionName(slug, apiKey),
     fetchSales(slug, chain, limit, maxPages, apiKey, cursor, { minPrice, maxPrice, afterTs: since?.afterTs ?? null }),
   ]);
-  const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit, stoppedBySince } = page;
+  const { sales, salesScanned, pagesScanned, nextCursor, stoppedByPageLimit, stoppedBySince, filterCounts } = page;
   const resumeCommand = buildResumeCommand(args, nextCursor);
 
   if (sales.length === 0) {
@@ -325,6 +357,7 @@ async function run() {
         resumeCommand,
         stoppedByPageLimit,
         stoppedBySince,
+        filterCounts,
         sales: [],
       }, null, 2) + "\n");
     } else {
@@ -363,6 +396,7 @@ async function run() {
           resumeCommand,
           stoppedByPageLimit,
           stoppedBySince,
+          filterCounts,
           ethStats:
             ethSales.length > 0
               ? { totalVol, avgPrice, medianPrice: median, high, low, count: ethSales.length }
@@ -396,6 +430,16 @@ async function run() {
     if (minPrice !== null || maxPrice !== null) filterParts.push(`price ${lowBound}–${highBound} ETH`);
     if (since !== null) filterParts.push(`since ${since.label}`);
     process.stdout.write(`filters: ${filterParts.join("  •  ")}  •  scanned ${salesScanned} sales\n`);
+    process.stdout.write(`${SEP}\n`);
+  }
+
+  if (minPrice !== null || maxPrice !== null || since !== null) {
+    process.stdout.write(
+      `filtered out: ${filterCounts.filteredOutSince} since-window  •  ` +
+        `${filterCounts.filteredOutUnpriced} unpriced/non-ETH  •  ` +
+        `${filterCounts.filteredOutBelowMin} below-min  •  ` +
+        `${filterCounts.filteredOutAboveMax} above-max\n`,
+    );
     process.stdout.write(`${SEP}\n`);
   }
 
