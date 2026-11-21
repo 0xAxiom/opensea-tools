@@ -239,9 +239,20 @@ async function run() {
     })
     .filter(Boolean);
 
-  const filteredOutBelowMinBid = minBid == null ? 0 : parsedOffers.filter((b) => b.eth < minBid).length;
-  const filteredOutAboveMaxBid = maxBid == null ? 0 : parsedOffers.filter((b) => b.eth > maxBid).length;
-  const bids = parsedOffers
+  // Expired offers are not actionable liquidity. Exclude them before price-band
+  // filters so bid counts and spread receipts describe what can be accepted now.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const filteredOutExpired = parsedOffers.filter((b) => {
+    const expiry = Number(b.expiry);
+    return Number.isFinite(expiry) && expiry > 0 && expiry <= nowSec;
+  }).length;
+  const activeOffers = parsedOffers.filter((b) => {
+    const expiry = Number(b.expiry);
+    return !(Number.isFinite(expiry) && expiry > 0 && expiry <= nowSec);
+  });
+  const filteredOutBelowMinBid = minBid == null ? 0 : activeOffers.filter((b) => b.eth < minBid).length;
+  const filteredOutAboveMaxBid = maxBid == null ? 0 : activeOffers.filter((b) => b.eth > maxBid).length;
+  const bids = activeOffers
     .filter((b) => {
       if (minBid != null && b.eth < minBid) return false;
       if (maxBid != null && b.eth > maxBid) return false;
@@ -279,6 +290,7 @@ async function run() {
           bid_count: bids.length,
           offers_seen: offers.length,
           offers_priced_eth: parsedOffers.length,
+          filtered_out_expired: filteredOutExpired,
           filtered_out_below_min_bid: filteredOutBelowMinBid,
           filtered_out_above_max_bid: filteredOutAboveMaxBid,
           median_bid_eth: parseFloat(median.toFixed(4)),
@@ -321,11 +333,13 @@ async function run() {
     process.stdout.write(`best bid:  ${fmtEth(bestBid)}\n`);
   }
   process.stdout.write(`bids shown:  ${bids.length}   median: ${fmtEth(median)}\n`);
-  if (minBid != null || maxBid != null) {
-    const lo = minBid != null ? `${minBid.toFixed(4)} ETH` : "0 ETH";
-    const hi = maxBid != null ? `${maxBid.toFixed(4)} ETH` : "∞";
-    process.stdout.write(`bid filter:  ${lo} – ${hi}\n`);
-    process.stdout.write(`filtered out: ${filteredOutBelowMinBid} below min, ${filteredOutAboveMaxBid} above max\n`);
+  if (filteredOutExpired > 0 || minBid != null || maxBid != null) {
+    if (minBid != null || maxBid != null) {
+      const lo = minBid != null ? `${minBid.toFixed(4)} ETH` : "0 ETH";
+      const hi = maxBid != null ? `${maxBid.toFixed(4)} ETH` : "∞";
+      process.stdout.write(`bid filter:  ${lo} – ${hi}\n`);
+    }
+    process.stdout.write(`filtered out: ${filteredOutExpired} expired, ${filteredOutBelowMinBid} below min, ${filteredOutAboveMaxBid} above max\n`);
   }
 
   if (bands.length > 1) {

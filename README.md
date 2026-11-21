@@ -55,7 +55,7 @@ price           offerer         expires
 
 Flags: `--limit N` (default 20, max 100), `--min-bid ETH`, `--max-bid ETH`, `--cursor TOKEN`, `--json`.
 
-`best-bids` input is fail-closed before any OpenSea request: `--limit` must be a positive integer, ETH filters must be full-string non-negative numbers, missing flag values are rejected, unknown flags are rejected, and `--min-bid` cannot exceed `--max-bid`.
+`best-bids` input is fail-closed before any OpenSea request: `--limit` must be a positive integer, ETH filters must be full-string non-negative numbers, missing flag values are rejected, unknown flags are rejected, and `--min-bid` cannot exceed `--max-bid`. Expired offers are excluded from actionable bid counts, spread math, and depth bands; JSON exposes `filtered_out_expired` and human output reports the expired bucket so stale bids cannot masquerade as current exit liquidity.
 
 Use bid bands when an agent only cares about actionable liquidity inside a target exit range:
 ```
