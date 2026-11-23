@@ -242,6 +242,7 @@ async function main() {
 
   const { name: colName, totalSupply } = colInfo;
   const { listings, listingsSeen, nextCursor } = listingPage;
+  const stoppedByPageLimit = Boolean(nextCursor);
 
   // Compute effective minRank from --pct if provided
   let minRank = args.minRank;
@@ -320,6 +321,7 @@ async function main() {
           filterCounts,
           listingsSeen,
           nextCursor,
+          stoppedByPageLimit,
           resumeCommand,
           steal_score_note: "0-100-ish heuristic: rarity percentile weighted up, floor premium penalized, discounts rewarded",
           top_steals: rankedSteals.slice(0, 5),
@@ -337,6 +339,9 @@ async function main() {
   console.log();
   console.log(`snipe  *  ${colName ?? args.slug}  *  ${args.chain}`);
   console.log(`floor: ${fEth(floor)}   supply: ${totalSupply ?? "?"}   scanned: ${listings.length} unique / ${listingsSeen} raw listings`);
+  if (stoppedByPageLimit) {
+    console.log(`scan cap: one listings page returned a nextCursor; resume to scan deeper listings`);
+  }
   if (minRank != null) {
     const pctLabel = args.pct != null ? ` (top ${args.pct}%)` : "";
     console.log(`filter: rarity rank <= ${minRank}${pctLabel}`);
