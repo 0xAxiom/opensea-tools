@@ -217,8 +217,14 @@ function apiEventTypeFilter(types) {
 // -- API ----------------------------------------------------------------------
 
 function weiToEth(wei, decimals = 18) {
-  if (!wei || wei === "0") return null;
-  return Number(BigInt(wei)) / 10 ** decimals;
+  const quantity = String(wei ?? "").trim();
+  const decimalText = String(decimals ?? "18").trim();
+  if (!/^\d+$/.test(quantity) || quantity === "0") return null;
+  if (!/^\d+$/.test(decimalText)) return null;
+  const decimalPlaces = Number(decimalText);
+  if (!Number.isSafeInteger(decimalPlaces) || decimalPlaces > 36) return null;
+  const value = Number(BigInt(quantity)) / 10 ** decimalPlaces;
+  return Number.isFinite(value) ? value : null;
 }
 
 async function osGet(path, apiKey) {
