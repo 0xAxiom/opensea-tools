@@ -261,7 +261,9 @@ function parseEvent(ev) {
   if (ev.payment) {
     const { symbol, quantity, decimals } = ev.payment;
     if (symbol === "ETH" || symbol === "WETH") {
-      price = weiToEth(quantity, parseInt(decimals ?? "18", 10));
+      // Keep malformed provider decimals fail-closed. parseInt("18abc")
+      // would silently turn an invalid payment into an apparently valid price.
+      price = weiToEth(quantity, decimals ?? "18");
     }
   }
 
