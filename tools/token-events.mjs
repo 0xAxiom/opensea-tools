@@ -93,6 +93,12 @@ function parseWallet(raw) {
   return value;
 }
 
+function parseTokenId(raw) {
+  const value = String(raw ?? "").trim();
+  if (!/^\d+$/.test(value)) usage("<tokenId> must be a non-negative integer");
+  return value;
+}
+
 function parseSinceWindow(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
   const match = value.match(/^(\d+(?:\.\d+)?)([smhd])$/);
@@ -173,8 +179,7 @@ function parseArgs(argv) {
       if (!args.slug) usage("need non-empty <slug>");
     }
     else if (!args.tokenId) {
-      args.tokenId = String(a).trim();
-      if (!args.tokenId) usage("need non-empty <tokenId>");
+      args.tokenId = parseTokenId(a);
     }
     else usage(`unexpected argument: ${a}`);
   }
