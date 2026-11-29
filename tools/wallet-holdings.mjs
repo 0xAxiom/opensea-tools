@@ -270,6 +270,8 @@ async function main() {
         chain: args.chain,
         total_nfts: nfts.length,
         total_collections: rows.length,
+        collections_returned: displayRows.length,
+        truncated_by_limit: Boolean(args.limit && rows.length > args.limit),
         estimated_total_eth: Math.round(totalEth * 10000) / 10000,
         estimated_total_usd: Math.round(totalEth * ETH_USD),
         nfts_without_floor: totalFloorless,
