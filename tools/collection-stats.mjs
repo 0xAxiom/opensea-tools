@@ -191,7 +191,8 @@ async function fetchStats(slug, apiKey, selectedChain = null) {
   const topBids = (offers.offers || [])
     .map((o) => {
       const offerItem = o.protocol_data?.parameters?.offer?.[0];
-      if (!offerItem || (offerItem.itemType !== 1 && offerItem.itemType !== 0)) return null;
+      const itemType = Number(offerItem?.itemType);
+      if (!offerItem || (itemType !== 1 && itemType !== 0)) return null;
       const eth = Number(BigInt(offerItem.startAmount || "0")) / 1e18;
       return eth > 0 ? eth : null;
     })
