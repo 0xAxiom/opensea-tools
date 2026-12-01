@@ -106,7 +106,8 @@ function parsePositiveInt(raw, flagName, max) {
   if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
   const n = Number(value);
   if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
-  return Math.min(max, n);
+  if (n > max) usage(`${flagName} must be no greater than ${max}`);
+  return n;
 }
 
 function parseSinceWindow(raw) {
