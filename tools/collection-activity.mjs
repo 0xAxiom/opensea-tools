@@ -312,10 +312,14 @@ function filterEvent(ev, types, priceFilter = {}) {
   return { ok: false, reason: "type" };
 }
 
-async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null, chain = "ethereum") {
+async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPages = 5, startCursor = null, chain = "ethereum", collectAll = false) {
   const events = [];
   let cursor = startCursor;
   const perPage = Math.min(limit, 50);
+  // Oldest-first output needs the complete filtered window before slicing;
+  // stopping after the first `limit` newest matches would otherwise return
+  // the wrong end of the feed.
+  const collectionLimit = collectAll ? Number.POSITIVE_INFINITY : limit;
   const apiFilter = apiEventTypeFilter(types);
   let pagesScanned = 0;
   let rawEventsScanned = 0;
@@ -333,7 +337,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     filteredOutByType: 0,
   };
 
-  while (events.length < limit && pagesScanned < maxPages) {
+  while (events.length < collectionLimit && pagesScanned < maxPages) {
     const qs = new URLSearchParams({ limit: String(perPage), chain });
     if (apiFilter) qs.set("event_type", apiFilter);
     if (cursor) qs.set("next", cursor);
@@ -349,7 +353,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     filterCounts.rawEventsScanned += raw.length;
     let reachedSinceBoundary = false;
     for (const ev of raw) {
-      if (events.length >= limit) break;
+      if (events.length >= collectionLimit) break;
       const parsed = parseEvent(ev);
       const decision = filterEvent(parsed, types, priceFilter);
       if (decision.reason === "since") {
@@ -384,7 +388,7 @@ async function fetchActivity(slug, limit, types, apiKey, priceFilter = {}, maxPa
     if (!cursor || raw.length === 0 || reachedSinceBoundary) break;
   }
 
-  if (cursor && events.length < limit && pagesScanned >= maxPages) {
+  if (cursor && pagesScanned >= maxPages && (collectAll || events.length < limit)) {
     stoppedByPageLimit = true;
   }
 
@@ -490,10 +494,10 @@ async function main() {
   };
   const [colName, activity] = await Promise.all([
     fetchCollectionName(args.slug, key),
-    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor, args.chain),
+    fetchActivity(args.slug, args.limit, args.types, key, priceFilter, args.pages, args.cursor, args.chain, args.sort === "oldest"),
   ]);
   const { pagesScanned, rawEventsScanned, stoppedByPageLimit, stoppedBySince, nextCursor, filterCounts } = activity;
-  const events = sortEvents(activity.events, args.sort);
+  const events = sortEvents(activity.events, args.sort).slice(0, args.limit);
   const resumeCommand = buildResumeCommand(args, nextCursor);
 
   // -- JSON output -------------------------------------------------------------
