@@ -178,18 +178,22 @@ function slugCandidates(query) {
 
 // ── direct slug lookup ────────────────────────────────────────────────────────
 
-async function trySlug(slug, apiKey) {
+function hasChain(col, selectedChain) {
+  return (col?.contracts ?? []).some((contract) => contract.chain === selectedChain);
+}
+
+async function trySlug(slug, apiKey, selectedChain) {
   const [col, stats] = await Promise.all([
     osGet(`/collections/${slug}`, apiKey),
     osGet(`/collections/${slug}/stats`, apiKey),
   ]);
-  if (!col || !col.name) return null;
+  if (!col || !col.name || !hasChain(col, selectedChain)) return null;
   return {
     slug,
     name: col.name,
     description: (col.description ?? "").slice(0, 120) || null,
     imageUrl: col.image_url ?? null,
-    chain: col.contracts?.[0]?.chain ?? null,
+    chain: selectedChain,
     supply: stats?.total?.num_owners != null ? stats.total.num_owners : null,
     floorPrice: stats?.total?.floor_price ?? null,
     oneDayVolume: stats?.intervals?.find((i) => i.interval === "one_day")?.volume ?? null,
@@ -242,16 +246,17 @@ async function scanTopCollections(query, chain, limit, apiKey) {
 
 // ── enrich scan hits with stats ───────────────────────────────────────────────
 
-async function enrich(hit, apiKey) {
+async function enrich(hit, apiKey, selectedChain) {
   const [col, stats] = await Promise.all([
     osGet(`/collections/${hit.slug}`, apiKey),
     osGet(`/collections/${hit.slug}/stats`, apiKey),
   ]);
+  if (!hasChain(col, selectedChain)) return null;
   return {
     ...hit,
     description: (col?.description ?? "").slice(0, 120) || null,
     imageUrl: col?.image_url ?? null,
-    chain: col?.contracts?.[0]?.chain ?? null,
+    chain: selectedChain,
     supply: stats?.total?.num_owners ?? null,
     floorPrice: stats?.total?.floor_price ?? null,
     oneDayVolume: stats?.intervals?.find((i) => i.interval === "one_day")?.volume ?? null,
@@ -314,7 +319,7 @@ async function main() {
     scanAttempted: false,
     scanLimit: args.limit,
   };
-  const directResults = await Promise.all(candidates.map((s) => trySlug(s, apiKey)));
+  const directResults = await Promise.all(candidates.map((s) => trySlug(s, apiKey, args.chain)));
   const directHits = directResults.filter(Boolean);
   searchMeta.directHitCount = directHits.length;
 
@@ -335,8 +340,8 @@ async function main() {
       if (!args.json) {
         process.stderr.write(`  enriching ${unique.length} match(es)…\n`);
       }
-      const enriched = await Promise.all(unique.slice(0, 5).map((h) => enrich(h, apiKey)));
-      for (const h of enriched) {
+      const enriched = await Promise.all(unique.slice(0, 5).map((h) => enrich(h, apiKey, args.chain)));
+      for (const h of enriched.filter(Boolean)) {
         if (!seen.has(h.slug)) {
           hits.push(h);
           seen.add(h.slug);
