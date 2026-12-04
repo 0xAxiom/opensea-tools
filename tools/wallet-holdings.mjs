@@ -194,7 +194,15 @@ async function main() {
     if (args.json) {
       process.stdout.write(JSON.stringify({
         address: args.address, chain: args.chain,
-        total_nfts: 0, collections: [], estimated_total_eth: null,
+        total_nfts: 0,
+        total_collections: 0,
+        collections_returned: 0,
+        truncated_by_limit: false,
+        collections: [],
+        estimated_total_eth: null,
+        estimated_total_usd: null,
+        nfts_without_floor: 0,
+        floor_fetch_failures: 0,
         pagesScanned: scan.pagesScanned,
         nextCursor: scan.nextCursor,
         resumeCommand,
