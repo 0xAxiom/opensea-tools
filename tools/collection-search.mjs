@@ -79,7 +79,8 @@ function parsePositiveInt(raw, flagName, max = null) {
   if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
   const n = Number(value);
   if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
-  return max == null ? n : Math.min(n, max);
+  if (max != null && n > max) usage(`${flagName} must be no greater than ${max}`);
+  return n;
 }
 
 function parseEthAmount(raw, flagName) {
