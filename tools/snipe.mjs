@@ -138,8 +138,14 @@ async function fetchCheapListings(slug, chain, limit, cursor, key) {
   const listings = d.listings ?? [];
   // Dedupe by tokenId — keep cheapest listing per token
   const seen = new Map();
+  let filteredOutUnpriced = 0;
   for (const l of listings) {
-    const priceWei = BigInt(l.price?.current?.value ?? "0");
+    const rawPriceWei = l.price?.current?.value;
+    if (rawPriceWei == null || !/^\d+$/.test(String(rawPriceWei)) || BigInt(rawPriceWei) <= 0n) {
+      filteredOutUnpriced += 1;
+      continue;
+    }
+    const priceWei = BigInt(rawPriceWei);
     const priceEth = Number(priceWei) / 1e18;
     const tokenId = l.asset?.identifier
       ?? l.protocol_data?.parameters?.offer?.[0]?.identifierOrCriteria
@@ -154,6 +160,7 @@ async function fetchCheapListings(slug, chain, limit, cursor, key) {
   return {
     listings: [...seen.values()].sort((a, b) => a.priceEth - b.priceEth).slice(0, limit),
     listingsSeen: listings.length,
+    filteredOutUnpriced,
     nextCursor: d.next ?? null,
   };
 }
@@ -242,7 +249,7 @@ async function main() {
   ]);
 
   const { name: colName, totalSupply } = colInfo;
-  const { listings, listingsSeen, nextCursor } = listingPage;
+  const { listings, listingsSeen, filteredOutUnpriced, nextCursor } = listingPage;
   const stoppedByPageLimit = Boolean(nextCursor);
 
   // Compute effective minRank from --pct if provided
@@ -321,6 +328,7 @@ async function main() {
           filters: { chain: args.chain, limit: args.limit, minRank: args.minRank, pct: args.pct, effectiveMinRank: minRank, maxPremium: args.maxPremium, maxPrice: args.maxPrice, cursor: args.cursor },
           filterCounts,
           listingsSeen,
+          filteredOutUnpriced,
           nextCursor,
           stoppedByPageLimit,
           resumeCommand,
@@ -356,11 +364,12 @@ async function main() {
   const totalFiltered = filterCounts.filtered_out_by_rarity
     + filterCounts.filtered_out_above_max_premium
     + filterCounts.filtered_out_above_max_price;
-  if (totalFiltered > 0) {
+  if (totalFiltered > 0 || filteredOutUnpriced > 0) {
     console.log(
       `filtered out: ${filterCounts.filtered_out_by_rarity} rarity, ` +
       `${filterCounts.filtered_out_above_max_premium} premium, ` +
-      `${filterCounts.filtered_out_above_max_price} price`,
+      `${filterCounts.filtered_out_above_max_price} price, ` +
+      `${filteredOutUnpriced} unpriced`,
     );
   }
   console.log(sep);
