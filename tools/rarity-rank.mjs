@@ -78,6 +78,7 @@ function parseArgs(argv) {
   }
   if (args.slug === "") usage("<slug> cannot be empty");
   if (args.tokenId === "") usage("<tokenId> cannot be empty");
+  if (!/^\d+$/.test(args.tokenId)) usage("<tokenId> must be a non-negative integer");
   if (args.chain === "") usage("--chain cannot be empty");
   if (!SUPPORTED_CHAINS.has(args.chain)) {
     usage(`unsupported chain "${args.chain}" (supported: ${[...SUPPORTED_CHAINS].join(", ")})`);

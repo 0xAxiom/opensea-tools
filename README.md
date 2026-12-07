@@ -299,7 +299,7 @@ traits:        12
 ```
 
 Numerical traits (Level, Pixel Count, etc.) show `n/a` for frequency — they're continuous values,
-not discrete enumerations.
+not discrete enumerations. The `<tokenId>` argument is also validated as a full-string non-negative integer before credentials or any OpenSea request are loaded; malformed values such as `12abc` fail closed.
 
 JSON for agents: `--json`. Multi-chain: `--chain base` (default: `ethereum`). JSON now includes `rarityPercent`, `rarityBand` (`top_1`, `top_5`, `top_10`, `top_25`, or `common`), `rarestTraits`, `collectionFloorEth`, `askFloorDeltaEth`, `askFloorDeltaPct`, and `askFloorComparison` (`premium`, `discount`, `at_floor`, or `unknown`) so agents can branch on rarity strength and ask-vs-floor discipline without recomputing rank/supply, slicing the full trait table, or scraping the human view.
 
