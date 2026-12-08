@@ -200,16 +200,37 @@ async function run() {
   const nextCursor = offersData.next ?? null;
   const flags = { limit, cursor, json, minBid, maxBid };
   const resumeCommand = buildResumeCommand(slug, flags, nextCursor);
+
+  // Keep the empty-offer receipt schema aligned with the populated path so
+  // agents can branch on "no bids" without special-casing missing fields.
+  let floorEth = null;
+  const bestListing = listingsData.listings?.[0];
+  if (bestListing?.price?.current?.value) {
+    floorEth = weiToEth(bestListing.price.current.value);
+  }
+
   if (offers.length === 0) {
     if (json) {
       process.stdout.write(
         JSON.stringify({
           collection: slug,
-          bids: [],
-          floor_eth: null,
+          floor_eth: floorEth,
+          best_bid_eth: 0,
+          floor_bid_gap_eth: floorEth,
+          floor_bid_gap_pct: floorEth ? 100 : null,
+          spread_pct: floorEth ? 100 : null,
+          bid_count: 0,
+          offers_seen: 0,
+          offers_priced_eth: 0,
+          filtered_out_expired: 0,
+          filtered_out_below_min_bid: 0,
+          filtered_out_above_max_bid: 0,
+          median_bid_eth: 0,
+          bid_depth_bands: [],
           nextCursor,
           resumeCommand,
           filters: { limit, minBid, maxBid, cursor },
+          bids: [],
         }) + "\n",
       );
     } else {
@@ -260,12 +281,7 @@ async function run() {
     })
     .sort((a, b) => b.eth - a.eth);
 
-  // Floor listing price
-  let floorEth = null;
-  const bestListing = listingsData.listings?.[0];
-  if (bestListing?.price?.current?.value) {
-    floorEth = weiToEth(bestListing.price.current.value);
-  }
+  // Floor listing price (resolved above for both empty and populated receipts).
 
   const bestBid = bids[0]?.eth ?? 0;
   const floorBidGapEth = floorEth !== null ? floorEth - bestBid : null;
