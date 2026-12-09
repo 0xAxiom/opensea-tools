@@ -376,6 +376,10 @@ async function main() {
           chain,
           filters: { bands, pages: maxPages, cursor, maxEth, chain },
           floor: result.prices[0] ?? null,
+          median: result.prices.length > 0
+            ? result.prices[Math.floor(result.prices.length / 2)]
+            : null,
+          ceiling: result.prices[result.prices.length - 1] ?? null,
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
