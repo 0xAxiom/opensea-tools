@@ -129,6 +129,14 @@ function weiToEth(wei) {
   return Number(BigInt(wei)) / 1e18;
 }
 
+function medianPrice(prices) {
+  if (prices.length === 0) return null;
+  const middle = Math.floor(prices.length / 2);
+  return prices.length % 2 === 1
+    ? prices[middle]
+    : (prices[middle - 1] + prices[middle]) / 2;
+}
+
 function priceListing(listing, weth) {
   const params = listing?.protocol_data?.parameters;
   if (!params) return null;
@@ -311,7 +319,7 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
   }
 
   const floor = prices[0];
-  const median = prices[Math.floor(prices.length / 2)];
+  const median = medianPrice(prices);
   const top = prices[prices.length - 1];
   const bands = buildBands(prices, numBands, maxEth);
   const maxCount = Math.max(...bands.map((b) => b.count));
@@ -376,9 +384,7 @@ async function main() {
           chain,
           filters: { bands, pages: maxPages, cursor, maxEth, chain },
           floor: result.prices[0] ?? null,
-          median: result.prices.length > 0
-            ? result.prices[Math.floor(result.prices.length / 2)]
-            : null,
+          median: medianPrice(result.prices),
           ceiling: result.prices[result.prices.length - 1] ?? null,
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
