@@ -108,6 +108,7 @@ function parseArgs(argv) {
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
     else slugs.push(parseSlug(a));
   }
+  if (slugs.length === 0) usage("need at least one collection slug");
   return { slugs, json, sort, sortDir, chain };
 }
 
