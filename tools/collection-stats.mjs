@@ -90,12 +90,19 @@ function parseArgs(argv) {
   let json = false;
   let sort = null;
   let sortDir = "desc";
+  let explicitSortDir = null;
   let chain = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") json = true;
-    else if (a === "--asc") sortDir = "asc";
-    else if (a === "--desc") sortDir = "desc";
+    else if (a === "--asc" || a === "--desc") {
+      const requestedSortDir = a.slice(2);
+      if (explicitSortDir && explicitSortDir !== requestedSortDir) {
+        usage("--asc and --desc cannot be used together");
+      }
+      explicitSortDir = requestedSortDir;
+      sortDir = requestedSortDir;
+    }
     else if (a === "--chain") {
       chain = parseChain(readFlagValue(argv, i++, "--chain"));
     }
