@@ -93,7 +93,10 @@ function parseArgs(argv) {
     if (a === "--json") json = true;
     else if (a === "-h" || a === "--help") usage();
     else if (a === "--chain") chain = parseChain(readFlagValue(argv, i++, "--chain"));
-    else if (a === "--cursor") cursor = readFlagValue(argv, i++, "--cursor").trim();
+    else if (a === "--cursor") {
+      cursor = readFlagValue(argv, i++, "--cursor").trim();
+      if (!cursor || cursor.startsWith("--")) usage("--cursor requires a non-empty token");
+    }
     else if (a === "--limit") limit = parsePositiveInt(readFlagValue(argv, i++, "--limit"), "--limit");
     else if (a === "--max-pages") maxPages = parsePositiveInt(readFlagValue(argv, i++, "--max-pages"), "--max-pages", 50);
     else if (a.startsWith("--")) usage(`unknown flag: ${a}`);
