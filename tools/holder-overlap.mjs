@@ -137,8 +137,11 @@ async function fetchHolders(contractAddress, chain, maxPages) {
     for (const item of items) {
       const addr = (item.address?.hash || "").toLowerCase();
       if (!addr || addr === "0x0000000000000000000000000000000000000000") continue;
-      const qty = parseInt(item.value || "1", 10);
-      holders.set(addr, (holders.get(addr) ?? 0) + (isNaN(qty) ? 1 : qty));
+      const rawQty = item.value == null ? "1" : String(item.value).trim();
+      const qty = /^\d+$/.test(rawQty) ? Number(rawQty) : null;
+      // Keep the holder in the set when a provider sends malformed quantity
+      // data, but never let parseInt("2abc") silently become two tokens.
+      holders.set(addr, (holders.get(addr) ?? 0) + (Number.isSafeInteger(qty) ? qty : 1));
     }
     pagesScanned++;
     if (!data.next_page_params) break;
