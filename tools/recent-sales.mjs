@@ -187,12 +187,22 @@ async function osGet(path, apiKey) {
 }
 
 function weiToEth(weiStr, decimals = 18) {
-  const raw = BigInt(weiStr);
-  const divisor = BigInt(10 ** decimals);
+  const rawText = String(weiStr ?? "").trim();
+  const decimalText = String(decimals ?? "").trim();
+  if (!/^\d+$/.test(rawText) || !/^\d+$/.test(decimalText)) return null;
+  const decimalPlaces = Number(decimalText);
+  if (!Number.isSafeInteger(decimalPlaces) || decimalPlaces > 36) return null;
+  let raw;
+  try {
+    raw = BigInt(rawText);
+  } catch {
+    return null;
+  }
+  const divisor = 10n ** BigInt(decimalPlaces);
   const whole = raw / divisor;
   const frac = raw % divisor;
-  const fracStr = frac.toString().padStart(decimals, "0").slice(0, 4);
-  return parseFloat(`${whole}.${fracStr}`);
+  const fracStr = frac.toString().padStart(decimalPlaces, "0").slice(0, 4);
+  return Number(`${whole}.${fracStr}`);
 }
 
 function timeAgo(ts) {
@@ -254,7 +264,7 @@ async function fetchSales(slug, chain, limit, maxPages, apiKey, startCursor = nu
     for (const ev of events) {
       if (sales.length >= limit) break;
       const pay = ev.payment || {};
-      const decimals = parseInt(pay.decimals ?? "18", 10);
+      const decimals = pay.decimals ?? "18";
       const ethPrice =
         pay.symbol === "ETH" || pay.symbol === "WETH"
           ? weiToEth(pay.quantity || "0", decimals)
