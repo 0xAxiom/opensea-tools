@@ -134,17 +134,22 @@ function priceListing(listing, weth) {
 
   const considerations = params.consideration || [];
   let totalWei = 0n;
-  for (const c of considerations) {
-    const itemType = Number(c.itemType);
-    const token = (c.token || "").toLowerCase();
-    if (itemType === SEAPORT_NATIVE && token === ETH_NATIVE) {
-      totalWei += BigInt(c.startAmount);
-    } else if (itemType === SEAPORT_ERC20 && token === weth) {
-      totalWei += BigInt(c.startAmount);
-    } else {
-      // Listing priced in some other ERC20 — skip; mixing currencies would mislead.
-      return null;
+  try {
+    for (const c of considerations) {
+      const itemType = Number(c.itemType);
+      const token = (c.token || "").toLowerCase();
+      if (itemType === SEAPORT_NATIVE && token === ETH_NATIVE) {
+        totalWei += BigInt(String(c.startAmount ?? "").trim());
+      } else if (itemType === SEAPORT_ERC20 && token === weth) {
+        totalWei += BigInt(String(c.startAmount ?? "").trim());
+      } else {
+        // Listing priced in some other ERC20 — skip; mixing currencies would mislead.
+        return null;
+      }
     }
+  } catch {
+    // A malformed provider amount must not abort an otherwise usable quote.
+    return null;
   }
   if (totalWei === 0n) return null;
   return { tokenId, contract, totalWei };
