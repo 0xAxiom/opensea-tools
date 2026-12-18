@@ -108,7 +108,7 @@ function parseArgs(argv) {
       maxPages = parsePositiveInt(requireFlagValue(argv, i++, "--pages"), "--pages", 100);
     } else if (a === "--cursor") {
       const rawCursor = argv[i + 1];
-      if (rawCursor == null || rawCursor.startsWith("--")) usage("--cursor requires a value");
+      if (rawCursor == null || String(rawCursor).trim().startsWith("--")) usage("--cursor requires a value");
       cursor = String(rawCursor).trim();
       i++;
       if (!cursor) usage("--cursor requires a non-empty token");
