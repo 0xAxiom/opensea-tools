@@ -93,8 +93,10 @@ function parseArgs(argv) {
     if (a === "--json") { args.json = true; }
     else if (a === "--chain") { args.chain = parseChain(requireFlagValue(argv, i++, "--chain")); }
     else if (a === "--cursor") {
-      args.cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      const rawCursor = requireFlagValue(argv, i++, "--cursor");
+      args.cursor = String(rawCursor).trim();
       if (!args.cursor) usage("--cursor requires a non-empty value");
+      if (args.cursor.startsWith("--")) usage("--cursor cannot be another flag");
     }
     else if (a === "--limit") { args.limit = parsePositiveInt(requireFlagValue(argv, i++, "--limit"), "--limit", 50); }
     else if (a === "--min-rank") { args.minRank = parsePositiveInt(requireFlagValue(argv, i++, "--min-rank"), "--min-rank"); }
