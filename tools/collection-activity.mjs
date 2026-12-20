@@ -96,8 +96,9 @@ function parseEthAmount(raw, flagName) {
 
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
-  if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
-  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
+  const normalized = String(value ?? "").trim();
+  if (value == null || normalized.startsWith("--")) usage(`${flagName} requires a value`);
+  if (!normalized) usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
