@@ -232,7 +232,7 @@ cheapest listings:
 Multi-trait filter: `node tools/trait-floor.mjs pudgypenguins "Background:Blue" "Body:Normal" --json`
 
 Flags: `--json`, `--limit N` (default 5 listings), `--pages N` (default 1, max 20), `--cursor TOKEN`.
-`trait-floor` input is fail-closed before any OpenSea request: `--limit` and `--pages` must be full-string positive safe integers, flags requiring values cannot consume another flag, blank slugs/cursors and unknown flags are rejected, and trait specs must include non-empty `Type:Value` halves.
+`trait-floor` input is fail-closed before any OpenSea request: `--limit` and `--pages` must be full-string positive safe integers within their caps (`--limit` ≤ 100, `--pages` ≤ 20; oversized values are rejected rather than clamped), flags requiring values cannot consume another flag, blank slugs/cursors and unknown flags are rejected, and trait specs must include non-empty `Type:Value` halves.
 JSON includes `nextCursor`, an exact shell-quoted `resumeCommand`, `pagesScanned`, `stoppedByPageLimit`, `filters.cursor`, `traitFloorDeltaEth`, and `floorComparison` (`premium`, `discount`, `at_floor`, or `unknown`) so agents can branch on trait premium/discount and continue trait-filtered listing scans without recomputing cursor state or scraping human output:
 ```
 $ node tools/trait-floor.mjs normies "Background:Blue" --limit 50 --json

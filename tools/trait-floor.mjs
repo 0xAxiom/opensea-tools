@@ -57,7 +57,8 @@ function parsePositiveInt(raw, flagName, max) {
   if (!/^[1-9]\d*$/.test(String(raw))) usage(`${flagName} must be a positive integer`);
   const n = Number(raw);
   if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
-  return Math.min(max, n);
+  if (max != null && n > max) usage(`${flagName} must be no greater than ${max}`);
+  return n;
 }
 
 function parseSlug(raw) {
