@@ -64,9 +64,9 @@ function usage(msg) {
 
 function parsePositiveInt(raw, flagName, max) {
   const value = String(raw ?? "").trim();
-  if (!/^\d+$/.test(value)) usage(`${flagName} must be a positive integer`);
-  const n = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(n) || n < 1) usage(`${flagName} must be a positive integer`);
+  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
   if (max != null && n > max) usage(`${flagName} must be no greater than ${max}`);
   return n;
 }
