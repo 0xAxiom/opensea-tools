@@ -148,7 +148,7 @@ top cross-holders:
 
 Flags: `--max-pages N` (default 10; increase for large collections), `--json`.
 
-`holder-overlap` input is fail-closed before any OpenSea or Blockscout request: exactly two non-blank collection slugs are required, `--max-pages` must be a full-string positive integer, flags requiring values cannot consume another flag, and unknown flags are rejected.
+`holder-overlap` input is fail-closed before any OpenSea or Blockscout request: exactly two non-blank collection slugs are required, `--max-pages` must be a canonical full-string positive integer (padded values such as `02` are rejected), flags requiring values cannot consume another flag or blank value, and unknown flags are rejected.
 
 Cross-chain: Blockscout endpoints are selected per collection's native chain (ethereum, base, polygon). JSON includes `filters.maxPages`, per-collection `holderPagesScanned`, per-collection `stoppedByPageLimit`, and top-level `stoppedByPageLimit` so agents can tell whether overlap math reflects exhausted holder pages or a capped scan.
 

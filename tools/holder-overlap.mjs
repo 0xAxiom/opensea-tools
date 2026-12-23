@@ -55,12 +55,15 @@ function usage(msg) {
 function requireFlagValue(argv, index, flagName) {
   const value = argv[index + 1];
   if (value == null || value.startsWith("--")) usage(`${flagName} requires a value`);
+  if (String(value).trim() === "") usage(`${flagName} requires a non-empty value`);
   return value;
 }
 
 function parsePositiveInt(raw, flagName) {
   const value = String(raw ?? "").trim();
-  if (!/^[1-9]\d*$/.test(value)) usage(`${flagName} must be a positive integer`);
+  if (!/^[1-9]\d*$/.test(value) || (value.length > 1 && value.startsWith("0"))) {
+    usage(`${flagName} must be a canonical positive integer`);
+  }
   const n = Number(value);
   if (!Number.isSafeInteger(n)) usage(`${flagName} is too large`);
   return n;
