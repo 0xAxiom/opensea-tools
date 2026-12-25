@@ -87,7 +87,11 @@ function parseArgs(argv) {
     } else if (a === "--max-bid") {
       maxBid = parseEthAmount(requireFlagValue(argv, i++, "--max-bid"), "--max-bid");
     } else if (a === "--cursor") {
-      cursor = requireFlagValue(argv, i++, "--cursor").trim();
+      const rawCursor = argv[i + 1];
+      if (rawCursor == null || String(rawCursor).startsWith("--")) usage("--cursor requires a value");
+      cursor = String(rawCursor).trim();
+      i++;
+      if (!cursor) usage("--cursor requires a non-empty token");
     } else if (a === "-h" || a === "--help") usage();
     else if (a.startsWith("-")) usage(`unknown flag: ${a}`);
     else if (!slug) {
