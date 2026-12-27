@@ -186,6 +186,8 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
   const seen = new Map(); // tokenId -> lowestWei (dedupe per token)
   let cursor = startCursor || "";
   let pages = 0;
+  let rawListingsScanned = 0;
+  let filteredOutUnpriced = 0;
 
   process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
 
@@ -193,8 +195,12 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
     const page = await fetchPage(slug, chain, apiKey, cursor);
     pages++;
     for (const l of page.listings || []) {
+      rawListingsScanned++;
       const priced = priceListing(l, weth);
-      if (!priced) continue;
+      if (!priced) {
+        filteredOutUnpriced++;
+        continue;
+      }
       const existing = seen.get(priced.tokenId);
       if (!existing || priced.totalWei < existing) {
         seen.set(priced.tokenId, priced.totalWei);
@@ -216,6 +222,8 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
     pagesScanned: pages,
     uniqueTokens: prices.length,
     listingsScanned: rawPrices.length,
+    rawListingsScanned,
+    filteredOutUnpriced,
     maxEth,
     maxPages,
     filteredOutAboveMaxEth: rawPrices.length - prices.length,
@@ -314,6 +322,7 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     listingsScanned,
     maxEth,
     filteredOutAboveMaxEth,
+    filteredOutUnpriced,
     stoppedByPageLimit,
   } = result;
   if (prices.length === 0) {
@@ -339,6 +348,9 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
     maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    filteredOutUnpriced > 0
+      ? `filtered: ${filteredOutUnpriced} unpriced/unsupported listings excluded`
+      : null,
     stoppedByPageLimit ? `scan cap:  ${pagesScanned} pages reached (--pages ${result.maxPages}); resume to continue` : null,
     `floor band: ${floorBandCount} listings (${floorBandPct.toFixed(0)}% of shown book)`,
     nextCursor ? `next page: available in JSON as nextCursor (resume with --cursor)` : null,
@@ -393,6 +405,8 @@ async function main() {
           ceiling: result.prices[result.prices.length - 1] ?? null,
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
+          rawListingsScanned: result.rawListingsScanned,
+          filteredOutUnpriced: result.filteredOutUnpriced,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
           floorBandCount: floorDepth.floorBandCount,
           floorBandPct: floorDepth.floorBandPct === null
