@@ -187,6 +187,8 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
   let cursor = startCursor || "";
   let pages = 0;
   let rawListingsScanned = 0;
+  let pricedListingsScanned = 0;
+  let duplicateListingsCollapsed = 0;
   let filteredOutUnpriced = 0;
 
   process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
@@ -201,7 +203,9 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
         filteredOutUnpriced++;
         continue;
       }
+      pricedListingsScanned++;
       const existing = seen.get(priced.tokenId);
+      if (existing) duplicateListingsCollapsed++;
       if (!existing || priced.totalWei < existing) {
         seen.set(priced.tokenId, priced.totalWei);
       }
@@ -223,6 +227,8 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
     uniqueTokens: prices.length,
     listingsScanned: rawPrices.length,
     rawListingsScanned,
+    pricedListingsScanned,
+    duplicateListingsCollapsed,
     filteredOutUnpriced,
     maxEth,
     maxPages,
@@ -320,6 +326,8 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     uniqueTokens,
     nextCursor,
     listingsScanned,
+    pricedListingsScanned,
+    duplicateListingsCollapsed,
     maxEth,
     filteredOutAboveMaxEth,
     filteredOutUnpriced,
@@ -348,6 +356,9 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     `floor:    ${f(floor)} ETH   median: ${f(median)} ETH   ceiling: ${f(top)} ETH`,
     maxEth === null ? null : `filter:   <= ${f(maxEth)} ETH (${filteredOutAboveMaxEth} listings above ceiling excluded)`,
     `listings: ${uniqueTokens} unique tokens  (${pagesScanned} pages scanned)`,
+    duplicateListingsCollapsed > 0
+      ? `deduped:   ${duplicateListingsCollapsed} priced duplicate listings collapsed (${pricedListingsScanned} priced scanned)`
+      : null,
     filteredOutUnpriced > 0
       ? `filtered: ${filteredOutUnpriced} unpriced/unsupported listings excluded`
       : null,
@@ -406,6 +417,8 @@ async function main() {
           uniqueTokens: result.uniqueTokens,
           listingsScanned: result.listingsScanned,
           rawListingsScanned: result.rawListingsScanned,
+          pricedListingsScanned: result.pricedListingsScanned,
+          duplicateListingsCollapsed: result.duplicateListingsCollapsed,
           filteredOutUnpriced: result.filteredOutUnpriced,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
           floorBandCount: floorDepth.floorBandCount,
