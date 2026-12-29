@@ -143,6 +143,7 @@ function priceListing(listing, weth) {
   const offer = params.offer?.[0];
   if (!offer || Number(offer.itemType) !== SEAPORT_ERC721) return null;
   const tokenId = offer.identifierOrCriteria;
+  if (tokenId == null || String(tokenId).trim() === "") return null;
   const considerations = params.consideration || [];
   let totalWei = 0n;
   try {
@@ -190,6 +191,7 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
   let pricedListingsScanned = 0;
   let duplicateListingsCollapsed = 0;
   let filteredOutUnpriced = 0;
+  let filteredOutMalformed = 0;
 
   process.stderr.write(`listing-depth  •  ${slug}  •  fetching…\r`);
 
@@ -201,6 +203,11 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
       const priced = priceListing(l, weth);
       if (!priced) {
         filteredOutUnpriced++;
+        const offer = l?.protocol_data?.parameters?.offer?.[0];
+        if (offer && Number(offer.itemType) === SEAPORT_ERC721
+          && (offer.identifierOrCriteria == null || String(offer.identifierOrCriteria).trim() === "")) {
+          filteredOutMalformed++;
+        }
         continue;
       }
       pricedListingsScanned++;
@@ -230,6 +237,7 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
     pricedListingsScanned,
     duplicateListingsCollapsed,
     filteredOutUnpriced,
+    filteredOutMalformed,
     maxEth,
     maxPages,
     filteredOutAboveMaxEth: rawPrices.length - prices.length,
@@ -331,6 +339,7 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
     maxEth,
     filteredOutAboveMaxEth,
     filteredOutUnpriced,
+    filteredOutMalformed,
     stoppedByPageLimit,
   } = result;
   if (prices.length === 0) {
@@ -361,6 +370,9 @@ function renderHuman(slug, chain, result, numBands, resumeCommand = null) {
       : null,
     filteredOutUnpriced > 0
       ? `filtered: ${filteredOutUnpriced} unpriced/unsupported listings excluded`
+      : null,
+    filteredOutMalformed > 0
+      ? `malformed: ${filteredOutMalformed} ERC-721 listings missing token IDs excluded`
       : null,
     stoppedByPageLimit ? `scan cap:  ${pagesScanned} pages reached (--pages ${result.maxPages}); resume to continue` : null,
     `floor band: ${floorBandCount} listings (${floorBandPct.toFixed(0)}% of shown book)`,
@@ -420,6 +432,7 @@ async function main() {
           pricedListingsScanned: result.pricedListingsScanned,
           duplicateListingsCollapsed: result.duplicateListingsCollapsed,
           filteredOutUnpriced: result.filteredOutUnpriced,
+          filteredOutMalformed: result.filteredOutMalformed,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
           floorBandCount: floorDepth.floorBandCount,
           floorBandPct: floorDepth.floorBandPct === null
