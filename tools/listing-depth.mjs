@@ -142,8 +142,9 @@ function priceListing(listing, weth) {
   if (!params) return null;
   const offer = params.offer?.[0];
   if (!offer || Number(offer.itemType) !== SEAPORT_ERC721) return null;
-  const tokenId = offer.identifierOrCriteria;
-  if (tokenId == null || String(tokenId).trim() === "") return null;
+  const rawTokenId = String(offer.identifierOrCriteria ?? "").trim();
+  if (!/^(0|[1-9]\d*)$/.test(rawTokenId)) return null;
+  const tokenId = rawTokenId;
   const considerations = params.consideration || [];
   let totalWei = 0n;
   try {
@@ -204,9 +205,9 @@ async function fetchDepth(slug, chain, apiKey, weth, maxPages, startCursor, maxE
       if (!priced) {
         filteredOutUnpriced++;
         const offer = l?.protocol_data?.parameters?.offer?.[0];
-        if (offer && Number(offer.itemType) === SEAPORT_ERC721
-          && (offer.identifierOrCriteria == null || String(offer.identifierOrCriteria).trim() === "")) {
-          filteredOutMalformed++;
+        if (offer && Number(offer.itemType) === SEAPORT_ERC721) {
+          const tokenId = String(offer.identifierOrCriteria ?? "").trim();
+          if (!/^(0|[1-9]\d*)$/.test(tokenId)) filteredOutMalformed++;
         }
         continue;
       }
