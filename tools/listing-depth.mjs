@@ -437,6 +437,15 @@ async function main() {
           filteredOutUnpriced: result.filteredOutUnpriced,
           filteredOutMalformed: result.filteredOutMalformed,
           filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
+          filterCounts: {
+            rawListingsScanned: result.rawListingsScanned,
+            pricedListingsScanned: result.pricedListingsScanned,
+            uniqueTokensBeforeMaxEth: result.uniqueTokensBeforeMaxEth,
+            duplicateListingsCollapsed: result.duplicateListingsCollapsed,
+            filteredOutUnpriced: result.filteredOutUnpriced,
+            filteredOutMalformed: result.filteredOutMalformed,
+            filteredOutAboveMaxEth: result.filteredOutAboveMaxEth,
+          },
           floorBandCount: floorDepth.floorBandCount,
           floorBandPct: floorDepth.floorBandPct === null
             ? null
